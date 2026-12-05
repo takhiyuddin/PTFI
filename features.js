@@ -1055,169 +1055,78 @@
     );
   }
 
-  function renderSafetyRight(anim = false) {
-    const lm = areaLiveMetrics(S.area);
-    const rcs = lm.refugeChambers || [];
-    const blasts = (window.PTFI_DOMAIN.blasts || []).filter(
-      (b) => b.area === S.area,
-    );
-    const incs = (window.PTFI_DOMAIN.incidents || []).filter(
-      (i) => i.area === S.area,
-    );
-    const openIncs = incs.filter((i) => i.status !== "closed");
-    const openCrits =
-      openIncs.filter((i) => i.severity === "crit").length +
-      Object.values(flagsOf()).filter((v) => v === "restr").length;
-    const tarp = openCrits > 0 ? 3 : openIncs.length ? 2 : 1;
-    const tarpTitle = {
-      1: "Kondisi Operasi Normal",
-      2: "Status Waspada Lapangan",
-      3: "Pembatasan Zona Kritis",
-    }[tarp];
-    const canBlast =
-      CURRENT_USER &&
-      ["mine.director", "ug.safety", "ops.prod"].includes(CURRENT_USER.user);
-    const stages = ["planned", "cleared", "blasted", "ventilated"];
-
-    patch(
-      $("rp"),
-      `<div class="dm-wrap ${anim ? "dm-anim" : ""}">
-        <div class="dm-head">
-          <div><span class="dm-eyebrow"><i class="dot"></i>${E(A().name)} · Protokol K3</span><h3>Keselamatan &amp; Blasting</h3></div>
-          <button class="dm-cta" data-a="newinc">${I("alert")}<span>Lapor Insiden</span></button>
-        </div>
-        <div class="dm-tarp-hero l${tarp}" style="--d:0">
-          <div class="dm-tarp-hl">
-            <span class="sx-ic ${tarp === 3 ? "" : tarp === 2 ? "o" : "gr"}">${I(tarp === 1 ? "shield" : "alert")}</span>
-            <div><small>TARP LEVEL ${tarp}</small><b>${tarpTitle}</b></div>
-          </div>
-          <span class="dm-tarp-pill">${openCrits} zona kritis</span>
-        </div>
-
-        <div class="dm-sec-h" style="--d:1"><span class="dm-sec-ht">${I("shield")}Refuge Chamber &amp; Evakuasi</span><span class="dm-tag g"><i class="dot"></i>SIAGA</span></div>
-        <div class="dm-rc-grid">${rcs
-          .map(
-            (r, idx) => `<div class="dm-rc-tile" style="--d:${idx}">
-              <div class="dm-rc-top"><span><b>${E(r.id)}</b><small>${E(r.loc)}</small></span><span class="dm-tag g"><i class="dot"></i>${E(r.status)}</span></div>
-              <div class="dm-rc-gas"><span>O₂ Level<b>${r.o2}%</b></span><span>CO₂ Level<b>${r.co2}%</b></span></div>
-              <div class="dm-foot-row"><span>Kapasitas</span><b>${r.occ}/${r.cap} org</b></div>
-              <div class="dm-bar"><i style="width:${Math.max(4, Math.round((r.occ / Math.max(1, r.cap)) * 100))}%;background:var(--green)"></i></div>
-            </div>`,
-          )
-          .join("")}</div>
-
-        <div class="dm-sec-h" style="--d:2"><span class="dm-sec-ht">${I("drill")}Jadwal Drilling &amp; Blasting</span>${canBlast ? `<button class="dm-btn" data-a="newblast">+ Jadwal</button>` : ""}</div>
-        <div class="dm-list">${blasts
-          .map((b, idx) => {
-            const stCls =
-              b.status === "ventilated"
-                ? "g"
-                : b.status === "cleared" || b.status === "blasted"
-                  ? "y"
-                  : "b";
-            const curIdx = stages.indexOf(b.status);
-            const nextSt = stages[curIdx + 1];
-            return `<div class="dm-row t-${stCls}" style="--d:${idx}">
-              <div class="dm-row-top"><b>${E(b.id)} · Blok ${E(b.block_id)}</b><span class="dm-tag ${stCls}">${E(b.status)}</span></div>
-              <div class="dm-meta"><span>${E(b.scheduled_time)}</span><span>Radius ${b.clearance_m} m</span><span>${b.holes} hole · ${b.charge_kg} kg</span></div>
-              <div class="dm-pipe">${stages.map((st, si) => `<div class="dm-pipe-step ${si < curIdx ? "done" : si === curIdx ? "cur" : ""}"><i class="dm-pipe-dot"></i><span>${st}</span></div>`).join("")}</div>
-              ${canBlast && nextSt ? `<div class="dm-actions"><button class="dm-btn pri" data-a="blastnext" data-id="${E(b.id)}" data-v="${nextSt}">Lanjut → ${nextSt}</button></div>` : ""}
-            </div>`;
-          })
-          .join("")}</div>
-
-        <div class="dm-sec-h" style="--d:3"><span class="dm-sec-ht">${I("alert")}Insiden Terbuka</span><span class="dm-tag ${openIncs.length ? "y" : "g"}">${openIncs.length} aktif</span></div>
-        <div class="dm-list">${
-          incs
-            .slice(0, 6)
-            .map((inc, idx) => {
-              const tone =
-                inc.status === "closed"
-                  ? "g"
-                  : inc.severity === "crit"
-                    ? "r"
-                    : "y";
-              return `<div class="dm-row t-${tone}" style="--d:${idx}">
-                <div class="dm-row-top"><b>${E(inc.title)}</b><span class="dm-tag ${tone}">${E(inc.status)}</span></div>
-                <div class="dm-meta"><span>${E(inc.category)}</span><span>Blok ${E(inc.block_id || "-")}</span><span>TARP ${inc.tarp_level}</span></div>
-                <p style="font-size:11.5px;color:#4b5563;line-height:1.45">${E(inc.description)}</p>
-                ${inc.status !== "closed" ? `<div class="dm-actions"><button class="dm-btn" data-a="incclose" data-id="${E(inc.id)}">Tandai Selesai</button></div>` : ""}
-              </div>`;
-            })
-            .join("") ||
-          '<div class="dm-row t-g"><div class="dm-row-top"><b>Tidak Ada Insiden Aktif</b><span class="dm-tag g">AMAN</span></div><p style="font-size:11.5px;color:var(--mut)">Seluruh zona kerja berada dalam kondisi operasional aman.</p></div>'
-        }</div>
-      </div>`,
-    );
-  }
-
+  /* ---------- Ekologi, ModADA & ARD ---------- */
   function renderEcologyRight(anim = false) {
     const lm = areaLiveMetrics(S.area);
     const em = lm.ecologyMetrics || A().ecologyMetrics;
+    const okOf = (m) => m.ph >= 6.6 && m.tss <= 40;
+    const okN = em.filter(okOf).length;
     const minPh = Math.min(...em.map((x) => x.ph));
     const maxTss = Math.max(...em.map((x) => x.tss));
-    const compliantCnt = em.filter((m) => m.ph >= 6.6 && m.tss <= 40).length;
-    const tssPct = clamp(Math.round((maxTss / 40) * 100), 5, 100);
-    const phMarginPct = clamp(Math.round(((minPh - 5.5) / 3) * 100), 10, 100);
+    const bad = em.length - okN;
+    const tone = bad === 0 ? "" : maxTss > 40 ? "crit" : "warn";
     const incs = (window.PTFI_DOMAIN.incidents || []).filter(
       (i) => i.area === S.area && i.category === "Lingkungan",
     );
 
     patch(
       $("rp"),
-      `<div class="dm-wrap ${anim ? "dm-anim" : ""}">
-        <div class="dm-head">
-          <div><span class="dm-eyebrow"><i class="dot"></i>${E(A().name)} · Baku Mutu</span><h3>Ekologi, ModADA &amp; ARD</h3></div>
-          <button class="dm-cta" data-a="newinc">${I("leaf")}<span>+ Sampel</span></button>
-        </div>
-        <div class="dm-kpis">
-          <div class="dm-kpi ${minPh < 6.6 ? "t-warn" : ""}" style="--d:0">
-            <div class="dm-kpi-top"><small>pH Terendah</small><span class="sx-ic ${minPh < 6.6 ? "o" : "gr"}">${I("drop")}</span></div>
-            <div class="dm-kpi-main">
-              <b style="color:${minPh < 6.6 ? "var(--or)" : "var(--green)"}">${minPh.toFixed(2)}</b>
-              ${dmRingSVG(phMarginPct, minPh < 6.6 ? "var(--or)" : "var(--green)", minPh < 6.6 ? "WARN" : "OK")}
-            </div>
-            <div class="dm-kpi-sub"><span>Ambang aman ≥ 6,60</span></div>
-          </div>
-          <div class="dm-kpi ${maxTss > 40 ? "t-crit" : ""}" style="--d:1">
-            <div class="dm-kpi-top"><small>TSS Tertinggi</small><span class="sx-ic ${maxTss > 40 ? "" : "b"}">${I("layers")}</span></div>
-            <div class="dm-kpi-main">
-              <b style="color:${maxTss > 40 ? "var(--red2)" : "var(--ink)"}">${maxTss}<em>mg/L</em></b>
-              <span class="dm-tag ${maxTss > 40 ? "r" : "g"}">${maxTss > 40 ? "LEBIH" : "PATUH"}</span>
-            </div>
-            <div class="dm-meter"><i style="width:${tssPct}%;background:${maxTss > 40 ? "var(--red2)" : "var(--bl)"}"></i></div>
-            <div class="dm-kpi-sub"><span>Batas maks ≤ 40 mg/L</span></div>
+      `<div class="nx ${anim ? "nx-anim" : ""}">
+      <header class="nx-hd">
+        <div><p class="nx-ey">${E(A().name)} · Baku mutu air</p><h3>Ekologi &amp; ARD</h3></div>
+        <button class="nx-btn dark" data-a="newinc">${I("plus")}Catat sampel</button>
+      </header>
+
+      <section class="nx-sum ${tone}">
+        <div class="nx-sum-main">
+          <span class="nx-pulse"></span>
+          <div>
+            <b>${bad === 0 ? "Seluruh titik sesuai baku mutu" : `${bad} titik perlu dipantau`}</b>
+            <small>${okN} dari ${em.length} titik memenuhi pH ≥ 6,6 dan TSS ≤ 40 mg/L.</small>
           </div>
         </div>
+        <div class="nx-sum-stats">
+          <div><small>pH terendah</small><b class="${minPh < 6.6 ? "mid" : ""}">${minPh.toFixed(2)}</b></div>
+          <div><small>TSS tertinggi</small><b class="${maxTss > 40 ? "bad" : ""}">${maxTss}<i>mg/L</i></b></div>
+        </div>
+      </section>
 
-        <div class="dm-sec-h" style="--d:2"><span class="dm-sec-ht">${I("leaf")}Titik Pemantauan Lingkungan</span><span class="dm-tag ${compliantCnt === em.length ? "g" : "y"}">${compliantCnt}/${em.length} PATUH</span></div>
-        <div class="dm-list">${em
-          .map((m, i) => {
-            const ok = m.ph >= 6.6 && m.tss <= 40;
-            const util = clamp(Math.round((m.val / m.cap) * 100), 0, 100);
-            return `<div class="dm-row t-${ok ? "g" : "y"}" style="--d:${i}">
-              <div class="dm-row-top"><b>${E(ECO[i])}</b><span class="dm-tag ${ok ? "g" : "y"}"><i class="dot"></i>${ok ? "PATUH" : "DOSING AKTIF"}</span></div>
-              <div class="dm-strip3">
-                <div><small>pH Air</small><b style="color:${m.ph < 6.6 ? "var(--or)" : "var(--ink)"}">${m.ph.toFixed(2)}</b></div>
-                <div><small>Kadar TSS</small><b style="color:${m.tss > 40 ? "var(--red2)" : "var(--ink)"}">${m.tss} mg/L</b></div>
-                <div><small>Utilisasi</small><b>${util}%</b></div>
-              </div>
-              <div class="dm-bar"><i style="width:${util}%;background:${ok ? "linear-gradient(90deg,var(--gp),var(--green))" : "linear-gradient(90deg,#f59e0b,#f97316)"}"></i></div>
-            </div>`;
-          })
-          .join("")}</div>
+      <h4 class="nx-sh">Titik pemantauan<span>${okN} dari ${em.length} patuh</span></h4>
+      <ul class="nx-rows">${em
+        .map((m, i) => {
+          const ok = okOf(m);
+          const util = clamp(Math.round((m.val / m.cap) * 100), 0, 100);
+          return `<li class="nx-row">
+            <div class="nx-row-top">
+              <b>${E(ECO[i])}</b>
+              <span class="nx-st ${ok ? "" : "warn"}">${ok ? "Patuh" : "Dosing aktif"}</span>
+            </div>
+            <div class="nx-vals">
+              <div><small>pH air</small><b class="${m.ph < 6.6 ? "mid" : ""}">${m.ph.toFixed(2)}</b></div>
+              <div><small>TSS</small><b class="${m.tss > 40 ? "bad" : ""}">${m.tss}<i>mg/L</i></b></div>
+              <div><small>Utilisasi</small><b>${util}<i>%</i></b></div>
+            </div>
+            <div class="nx-meter ${ok ? "" : "warn"}"><i style="width:${util}%"></i></div>
+          </li>`;
+        })
+        .join("")}</ul>
 
-        <div class="dm-sec-h" style="--d:3"><span class="dm-sec-ht">${I("log")}Log Lingkungan</span><span class="dm-tag">${incs.length} catatan</span></div>
-        <div class="dm-list">${
-          incs
-            .map(
-              (inc, idx) =>
-                `<div class="dm-row t-${inc.status === "closed" ? "g" : "y"}" style="--d:${idx}"><div class="dm-row-top"><b>${E(inc.title)}</b><span class="dm-tag ${inc.status === "closed" ? "g" : "y"}">${E(inc.status)}</span></div><p style="font-size:11.5px;color:#4b5563;line-height:1.45">${E(inc.description)}</p></div>`,
-            )
-            .join("") ||
-          '<div class="dm-row t-g"><div class="dm-row-top"><b>Seluruh Titik Sesuai Baku Mutu</b><span class="dm-tag g"><i class="dot"></i>NORMAL</span></div><p style="font-size:11.5px;color:var(--mut)">Tidak ada deviasi kualitas air atau sedimentasi pada area ini.</p></div>'
-        }</div>
-      </div>`,
+      <h4 class="nx-sh">Log lingkungan<span>${incs.length} catatan</span></h4>
+      ${
+        incs.length
+          ? `<ol class="nx-tl">${incs
+              .map(
+                (
+                  inc,
+                ) => `<li class="nx-tl-i ${inc.status === "closed" ? "done" : "warn"}">
+                  <div class="nx-tl-h"><span class="nx-tl-t">${E(inc.title)}</span><span class="nx-st ${inc.status === "closed" ? "mute" : "warn"}">${inc.status === "closed" ? "Selesai" : "Ditinjau"}</span></div>
+                  <p class="nx-note">${E(inc.description)}</p>
+                </li>`,
+              )
+              .join("")}</ol>`
+          : `<div class="nx-rows"><div class="nx-empty"><b>Tidak ada deviasi</b>Kualitas air dan sedimentasi di area ini sesuai baku mutu.</div></div>`
+      }
+    </div>`,
     );
   }
 
@@ -1284,119 +1193,374 @@
     );
   }
 
-  function openMillPortModal() {
+  /* ===== PTFI — Redesign v2: fungsi pengganti =====
+   CARA PAKAI: di file JS modul domain, HAPUS fungsi lama berikut lalu
+   tempel isi file ini di tempatnya (masih di dalam IIFE yang sama):
+     renderSafetyRight, renderEcologyRight, openNewIncidentModal,
+     openNewBlastModal, openMillPortModal
+   ID form (incCat, incSev, incBlk, incTarp, incTitle, incDesc, blBlk, blTime,
+   blRad, blHoles, blKg) dan data-a (newinc, blastnext, incclose, newblast,
+   millport) TIDAK berubah, jadi handler submit & act() lama tetap jalan. */
+
+  /* ---------- Ekologi, ModADA & ARD ---------- */
+  function renderEcologyRight(anim = false) {
     const lm = areaLiveMetrics(S.area);
-    const m = lm.millMetrics || {};
-    const p = lm.portsiteMetrics || {};
-    openModal(
-      "millport",
-      `Mill (Mile 74) & Portsite Amamapare — ${A().short}`,
-      `<div class="sx">
-        <div class="sx-kpis">
-          <div class="sx-card"><div class="sx-kh">SAG Mill Throughput</div><div class="sx-kb"><b>${fmt(m.sagThroughputTph || 0)}</b><span class="sx-pill">tph</span></div></div>
-          <div class="sx-card"><div class="sx-kh">Ball Mill Throughput</div><div class="sx-kb"><b>${fmt(m.ballThroughputTph || 0)}</b><span class="sx-pill">tph</span></div></div>
-          <div class="sx-card"><div class="sx-kh">Flotation Cu Recovery</div><div class="sx-kb"><b>${m.cuRecoveryPct || 0}%</b><span class="sx-pill">Au ${m.auRecoveryPct || 0}%</span></div></div>
-          <div class="sx-card"><div class="sx-kh">Stockpile Amamapare</div><div class="sx-kb"><b>${fmt(p.stockpileDmt || 0)}</b><span class="sx-pill">dmt</span></div></div>
-        </div>
-        <div class="sx-grid">
-          <div class="sx-card" style="padding:18px"><h4 style="margin-bottom:10px">Konsentrator · Mile 74</h4>
-            <p>Kadar konsentrat tembaga: <b>${m.concGradeCuPct || 0}% Cu</b></p>
-            <p>Kelembapan filter cake: <b>${m.concMoisturePct || 0}%</b></p>
-            <p>Densitas slurry pipeline: <b>${m.slurryDensityPct || 0}% solid</b></p>
-            <p>Tekanan pipa konsentrat: <b>${p.pipelinePressureBar || 0} bar</b></p>
+    const em = lm.ecologyMetrics || A().ecologyMetrics;
+    const okOf = (m) => m.ph >= 6.6 && m.tss <= 40;
+    const okN = em.filter(okOf).length;
+    const minPh = Math.min(...em.map((x) => x.ph));
+    const maxTss = Math.max(...em.map((x) => x.tss));
+    const bad = em.length - okN;
+    const tone = bad === 0 ? "" : maxTss > 40 ? "crit" : "warn";
+    const incs = (window.PTFI_DOMAIN.incidents || []).filter(
+      (i) => i.area === S.area && i.category === "Lingkungan",
+    );
+
+    patch(
+      $("rp"),
+      `<div class="nx ${anim ? "nx-anim" : ""}">
+      <header class="nx-hd">
+        <div><p class="nx-ey">${E(A().name)} · Baku mutu air</p><h3>Ekologi &amp; ARD</h3></div>
+        <button class="nx-btn dark" data-a="newinc">${I("plus")}Catat sampel</button>
+      </header>
+
+      <section class="nx-sum ${tone}">
+        <div class="nx-sum-main">
+          <span class="nx-pulse"></span>
+          <div>
+            <b>${bad === 0 ? "Seluruh titik sesuai baku mutu" : `${bad} titik perlu dipantau`}</b>
+            <small>${okN} dari ${em.length} titik memenuhi pH ≥ 6,6 dan TSS ≤ 40 mg/L.</small>
           </div>
-          <div class="sx-card" style="padding:18px"><h4 style="margin-bottom:10px">Pengapalan · Portsite Amamapare</h4>
-            <p>Kapal sandar: <b>${E(p.vesselName || "-")}</b></p>
-            <p>Progres muat konsentrat: <b>${p.vesselProgressPct || 0}%</b></p>
-            <p>Laju dewatering: <b>${p.dewateringRateTph || 0} tph</b></p>
-            <p>Estimasi selesai (ETA): <b>${E(p.vesselEta || "-")}</b></p>
-          </div>
         </div>
-      </div>`,
+        <div class="nx-sum-stats">
+          <div><small>pH terendah</small><b class="${minPh < 6.6 ? "mid" : ""}">${minPh.toFixed(2)}</b></div>
+          <div><small>TSS tertinggi</small><b class="${maxTss > 40 ? "bad" : ""}">${maxTss}<i>mg/L</i></b></div>
+        </div>
+      </section>
+
+      <h4 class="nx-sh">Titik pemantauan<span>${okN} dari ${em.length} patuh</span></h4>
+      <ul class="nx-rows">${em
+        .map((m, i) => {
+          const ok = okOf(m);
+          const util = clamp(Math.round((m.val / m.cap) * 100), 0, 100);
+          return `<li class="nx-row">
+            <div class="nx-row-top">
+              <b>${E(ECO[i])}</b>
+              <span class="nx-st ${ok ? "" : "warn"}">${ok ? "Patuh" : "Dosing aktif"}</span>
+            </div>
+            <div class="nx-vals">
+              <div><small>pH air</small><b class="${m.ph < 6.6 ? "mid" : ""}">${m.ph.toFixed(2)}</b></div>
+              <div><small>TSS</small><b class="${m.tss > 40 ? "bad" : ""}">${m.tss}<i>mg/L</i></b></div>
+              <div><small>Utilisasi</small><b>${util}<i>%</i></b></div>
+            </div>
+            <div class="nx-meter ${ok ? "" : "warn"}"><i style="width:${util}%"></i></div>
+          </li>`;
+        })
+        .join("")}</ul>
+
+      <h4 class="nx-sh">Log lingkungan<span>${incs.length} catatan</span></h4>
+      ${
+        incs.length
+          ? `<ol class="nx-tl">${incs
+              .map(
+                (
+                  inc,
+                ) => `<li class="nx-tl-i ${inc.status === "closed" ? "done" : "warn"}">
+                  <div class="nx-tl-h"><span class="nx-tl-t">${E(inc.title)}</span><span class="nx-st ${inc.status === "closed" ? "mute" : "warn"}">${inc.status === "closed" ? "Selesai" : "Ditinjau"}</span></div>
+                  <p class="nx-note">${E(inc.description)}</p>
+                </li>`,
+              )
+              .join("")}</ol>`
+          : `<div class="nx-rows"><div class="nx-empty"><b>Tidak ada deviasi</b>Kualitas air dan sedimentasi di area ini sesuai baku mutu.</div></div>`
+      }
+    </div>`,
     );
   }
 
-  function openWorkOrdersModal(filterUnitId = "") {
-    const wos = window.PTFI_DOMAIN.workOrders || [];
-    const areaUnits = fleet();
-    const canWo =
-      CURRENT_USER && ["mine.director", "ops.prod"].includes(CURRENT_USER.user);
-    openModal(
-      "wo",
-      "CMMS Maintenance & Work Orders",
-      `<div style="display:flex;flex-direction:column;gap:14px">
-        ${
-          canWo
-            ? `<form id="woForm" class="pt-form" style="padding:12px;border:1px solid var(--line);border-radius:16px;background:var(--bg)">
-                <label>Unit Armada<select id="woUnit">${areaUnits.map((u) => `<option value="${E(u.id)}" ${u.id === filterUnitId ? "selected" : ""}>${E(u.id)} (${E(u.n)})</option>`).join("")}</select></label>
-                <label>Jenis<select id="woType"><option>Corrective</option><option>Breakdown</option><option>PM-250</option><option>PM-500</option></select></label>
-                <label>Prioritas<select id="woPrio"><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option></select></label>
-                <label>ETR (jam)<input id="woEta" type="number" step="0.5" value="3.5" /></label>
-                <label class="full">Deskripsi Pekerjaan<input id="woTitle" required placeholder="Mis. penggantian selang hidrolik boom" /></label>
-                <label>Suku Cadang<input id="woParts" placeholder="Filter / Seal Kit" /></label>
-                <label>Teknisi<input id="woTech" value="Tim Mekanik UG" /></label>
-                <div class="full"><button type="submit" class="btn">Buat Work Order</button></div>
-              </form>`
-            : ""
-        }
-        <div class="dm-list" style="max-height:360px">${wos
-          .map((w) => {
-            const cls =
-              w.status === "completed"
-                ? "g"
-                : w.priority === "critical"
-                  ? "r"
-                  : "y";
-            return `<div class="dm-row"><div class="dm-row-top"><b>${E(w.id)} · ${E(w.unit_id)} (${E(w.area)})</b><span class="dm-tag ${cls}">${E(w.status.toUpperCase())}</span></div>
-              <div>${E(w.title)}</div>
-              <div class="dm-meta"><span>Tipe: ${E(w.wo_type)}</span><span>Teknisi: ${E(w.technician)}</span><span>ETR: ${w.eta_hours} j</span><span>Parts: ${E(w.parts)}</span></div>
-              ${
-                canWo && w.status !== "completed"
-                  ? `<div class="dm-actions">
-                      ${w.status === "open" ? `<button class="dm-btn" data-a="wost" data-id="${E(w.id)}" data-v="in_progress">Mulai Kerjakan</button>` : ""}
-                      <button class="dm-btn pri" data-a="wost" data-id="${E(w.id)}" data-v="completed">Selesai (Unit Siap)</button>
-                    </div>`
-                  : ""
-              }
-            </div>`;
+  /* ---------- Keselamatan & Blasting ---------- */
+  function renderSafetyRight(anim = false) {
+    const lm = areaLiveMetrics(S.area);
+    const rcs = lm.refugeChambers || [];
+    const blasts = (window.PTFI_DOMAIN.blasts || []).filter(
+      (b) => b.area === S.area,
+    );
+    const incs = (window.PTFI_DOMAIN.incidents || []).filter(
+      (i) => i.area === S.area,
+    );
+    const openIncs = incs.filter((i) => i.status !== "closed");
+    const openCrits =
+      openIncs.filter((i) => i.severity === "crit").length +
+      Object.values(flagsOf()).filter((v) => v === "restr").length;
+    const tarp = openCrits > 0 ? 3 : openIncs.length ? 2 : 1;
+    const tarpTxt = {
+      1: ["Operasi normal", "Tidak ada pembatasan zona."],
+      2: ["Waspada lapangan", `${openIncs.length} laporan masih terbuka.`],
+      3: [
+        "Pembatasan zona kritis",
+        `${openCrits} zona kritis memerlukan tindakan.`,
+      ],
+    }[tarp];
+    const canBlast =
+      CURRENT_USER &&
+      ["mine.director", "ug.safety", "ops.prod"].includes(CURRENT_USER.user);
+    const stages = ["planned", "cleared", "blasted", "ventilated"];
+    const stLbl = {
+      planned: "Terjadwal",
+      cleared: "Area steril",
+      blasted: "Diledakkan",
+      ventilated: "Ventilasi",
+    };
+
+    patch(
+      $("rp"),
+      `<div class="nx ${anim ? "nx-anim" : ""}">
+      <header class="nx-hd">
+        <div><p class="nx-ey">${E(A().name)} · Protokol K3</p><h3>Keselamatan &amp; Blasting</h3></div>
+        <button class="nx-btn dark" data-a="newinc">${I("alert")}Lapor insiden</button>
+      </header>
+
+      <section class="nx-tarp l${tarp}">
+        <span class="nx-tarp-n">${tarp}</span>
+        <div><b>${tarpTxt[0]}</b><small>TARP level ${tarp} · ${tarpTxt[1]}</small></div>
+      </section>
+
+      <h4 class="nx-sh">Refuge chamber<span>${rcs.length} unit siaga</span></h4>
+      <ul class="nx-rows">${
+        rcs
+          .map((r) => {
+            const pct = Math.round((r.occ / Math.max(1, r.cap)) * 100);
+            return `<li class="nx-row"><div class="nx-rc">
+              <div><b>${E(r.id)}</b><small>${E(r.loc)}</small></div>
+              <div class="n"><small>O₂</small>${r.o2}%</div>
+              <div class="n"><small>CO₂</small>${r.co2}%</div>
+              <div class="cap n"><small>Terisi</small>${r.occ}/${r.cap}</div>
+            </div><div class="nx-meter"><i style="width:${Math.max(3, pct)}%"></i></div></li>`;
           })
-          .join("")}</div>
-      </div>`,
+          .join("") ||
+        `<li class="nx-empty">Belum ada data refuge chamber.</li>`
+      }</ul>
+
+      <h4 class="nx-sh">Jadwal drilling &amp; blasting${canBlast ? `<button class="nx-btn sm" data-a="newblast">${I("plus")}Jadwal</button>` : `<span>${blasts.length} jadwal</span>`}</h4>
+      <ul class="nx-rows">${
+        blasts
+          .map((b) => {
+            const cur = stages.indexOf(b.status);
+            const next = stages[cur + 1];
+            const tone =
+              b.status === "ventilated"
+                ? ""
+                : b.status === "planned"
+                  ? "info"
+                  : "warn";
+            return `<li class="nx-row">
+              <div class="nx-row-top">
+                <b>Blok ${E(b.block_id)}<small>${E(b.id)} · ${E(b.scheduled_time)}</small></b>
+                <span class="nx-st ${tone}">${stLbl[b.status] || E(b.status)}</span>
+              </div>
+              <div class="nx-vals">
+                <div><small>Radius aman</small><b>${b.clearance_m}<i>m</i></b></div>
+                <div><small>Lubang</small><b>${b.holes}</b></div>
+                <div><small>Bahan peledak</small><b>${b.charge_kg}<i>kg</i></b></div>
+              </div>
+              <div class="nx-seg4">${stages
+                .map(
+                  (s, si) =>
+                    `<div class="${si < cur ? "done" : si === cur ? "cur" : ""}"><i></i><span>${stLbl[s]}</span></div>`,
+                )
+                .join("")}</div>
+              ${canBlast && next ? `<button class="nx-btn go sm" style="align-self:flex-start" data-a="blastnext" data-id="${E(b.id)}" data-v="${next}">Lanjut ke ${stLbl[next].toLowerCase()}</button>` : ""}
+            </li>`;
+          })
+          .join("") ||
+        `<li class="nx-empty"><b>Belum ada jadwal</b>Peledakan yang dijadwalkan akan tampil di sini.</li>`
+      }</ul>
+
+      <h4 class="nx-sh">Insiden terbuka<span>${openIncs.length} aktif</span></h4>
+      ${
+        incs.length
+          ? `<ol class="nx-tl">${incs
+              .slice(0, 6)
+              .map((inc) => {
+                const cls =
+                  inc.status === "closed"
+                    ? "done"
+                    : inc.severity === "crit"
+                      ? "crit"
+                      : "warn";
+                return `<li class="nx-tl-i ${cls}">
+                  <div class="nx-tl-h"><span class="nx-tl-t">${E(inc.title)}</span><span class="nx-st ${inc.status === "closed" ? "mute" : inc.severity === "crit" ? "crit" : "warn"}">${inc.status === "closed" ? "Selesai" : inc.severity === "crit" ? "Kritis" : "Terbuka"}</span></div>
+                  <div class="nx-meta"><span>${E(inc.category)}</span><span>Blok <b>${E(inc.block_id || "-")}</b></span><span>TARP <b>${inc.tarp_level}</b></span></div>
+                  <p class="nx-note" style="margin-top:6px">${E(inc.description)}</p>
+                  ${inc.status !== "closed" ? `<button class="nx-btn sm" data-a="incclose" data-id="${E(inc.id)}">${I("check")}Tandai selesai</button>` : ""}
+                </li>`;
+              })
+              .join("")}</ol>`
+          : `<div class="nx-rows"><div class="nx-empty"><b>Tidak ada insiden aktif</b>Seluruh zona kerja dalam kondisi aman.</div></div>`
+      }
+    </div>`,
     );
   }
 
+  /* ---------- Modal: Lapor Insiden / Observasi ---------- */
   function openNewIncidentModal() {
     const blks = blocks().filter((b) => b.act);
+    const opts = (id, items, def) =>
+      `<div class="nx-opts" data-for="${id}">${items
+        .map(
+          ([v, l, tone]) =>
+            `<button type="button" class="nx-opt ${v === def ? "on" : ""}" data-nxseg data-v="${v}" ${tone ? `data-tone="${tone}"` : ""}>${l}</button>`,
+        )
+        .join("")}</div><input type="hidden" id="${id}" value="${def}" />`;
     openModal(
       "newinc",
       `Lapor Insiden / Observasi — ${A().short}`,
-      `<form id="incForm" class="pt-form">
-        <label>Kategori<select id="incCat"><option>K3</option><option>Geoteknik</option><option>Lingkungan</option><option>Armada</option></select></label>
-        <label>Tingkat<select id="incSev"><option value="warn">Peringatan (Warning)</option><option value="crit">Kritis (Critical)</option><option value="ok">Observasi / Near-Miss</option></select></label>
-        <label>Blok / Lokasi<select id="incBlk"><option value="">Umum / Seluruh Area</option>${blks.map((b) => `<option value="${E(b.id)}">Blok ${E(b.id)}</option>`).join("")}</select></label>
-        <label>Level TARP<select id="incTarp"><option value="1">TARP 1 (Normal)</option><option value="2" selected>TARP 2 (Waspada)</option><option value="3">TARP 3 (Pembatasan)</option></select></label>
-        <label class="full">Judul Kejadian<input id="incTitle" required placeholder="Ringkasan insiden / temuan lapangan" /></label>
-        <label class="full">Rincian & Tindakan Awal<textarea id="incDesc" rows="3" required placeholder="Jelaskan kondisi aktual dan tindakan pengamanan awal…"></textarea></label>
-        <div class="full"><button type="submit" class="btn">Kirim Laporan Insiden</button></div>
-      </form>`,
+      `<form id="incForm" class="nx-form">
+      <p class="nx-lead">Catat temuan lapangan selengkap mungkin. Laporan langsung masuk ke ROC dan audit log.</p>
+      <div class="nx-f"><span>Kategori</span>${opts(
+        "incCat",
+        [
+          ["K3", "K3"],
+          ["Geoteknik", "Geoteknik"],
+          ["Lingkungan", "Lingkungan"],
+          ["Armada", "Armada"],
+        ],
+        "K3",
+      )}</div>
+      <div class="nx-f"><span>Tingkat keparahan</span>${opts(
+        "incSev",
+        [
+          ["ok", "Near-miss"],
+          ["warn", "Peringatan", "warn"],
+          ["crit", "Kritis", "crit"],
+        ],
+        "warn",
+      )}</div>
+      <div class="nx-grid2">
+        <label class="nx-f">Blok / lokasi
+          <select id="incBlk"><option value="">Umum / seluruh area</option>${blks.map((b) => `<option value="${E(b.id)}">Blok ${E(b.id)}</option>`).join("")}</select>
+        </label>
+        <div class="nx-f"><span>Level TARP</span>${opts(
+          "incTarp",
+          [
+            ["1", "1"],
+            ["2", "2"],
+            ["3", "3"],
+          ],
+          "2",
+        )}</div>
+      </div>
+      <label class="nx-f">Judul kejadian
+        <input id="incTitle" required placeholder="Ringkasan singkat temuan" autocomplete="off" />
+      </label>
+      <label class="nx-f">Kronologi &amp; tindakan awal
+        <textarea id="incDesc" required placeholder="Apa yang terjadi, di mana, dan langkah pengamanan yang sudah diambil…"></textarea>
+      </label>
+      <div class="nx-foot">
+        <small>Pelapor: <b>${E(CURRENT_USER?.name || "-")}</b></small>
+        <button type="submit" class="nx-btn dark">Kirim laporan</button>
+      </div>
+    </form>`,
     );
   }
 
+  /* ---------- Modal: Jadwalkan Peledakan ---------- */
   function openNewBlastModal() {
     const blks = blocks().filter((b) => b.act);
     openModal(
       "newblast",
       `Jadwalkan Peledakan — ${A().short}`,
-      `<form id="blastForm" class="pt-form">
-        <label>Blok<select id="blBlk">${blks.map((b) => `<option value="${E(b.id)}">Blok ${E(b.id)}</option>`).join("")}</select></label>
-        <label>Jam Target<input id="blTime" value="17:30 WIB" required /></label>
-        <label>Radius Clearance (m)<input id="blRad" type="number" value="180" /></label>
-        <label>Jumlah Lubang<input id="blHoles" type="number" value="28" /></label>
-        <label>Isian Bahan Peledak (kg)<input id="blKg" type="number" value="540" /></label>
-        <div class="full"><button type="submit" class="btn">Simpan Jadwal Blasting</button></div>
-      </form>`,
+      `<form id="blastForm" class="nx-form">
+      <p class="nx-lead">Jadwal baru dimulai dari tahap <b>Terjadwal</b>. Pastikan radius aman sudah dikomunikasikan ke ROC.</p>
+      <div class="nx-grid2">
+        <label class="nx-f">Blok<select id="blBlk">${blks.map((b) => `<option value="${E(b.id)}">Blok ${E(b.id)}</option>`).join("")}</select></label>
+        <label class="nx-f">Jam target<input id="blTime" value="17:30 WIB" required autocomplete="off" /></label>
+      </div>
+      <div class="nx-grid3">
+        <label class="nx-f">Radius aman <small>meter</small><input id="blRad" type="number" min="0" value="180" /></label>
+        <label class="nx-f">Jumlah lubang<input id="blHoles" type="number" min="1" value="28" /></label>
+        <label class="nx-f">Bahan peledak <small>kg</small><input id="blKg" type="number" min="0" value="540" /></label>
+      </div>
+      <div class="nx-spec" style="padding:4px 16px">
+        <dl><div><dt>Rata-rata isian per lubang</dt><dd id="blPf">—</dd></div></dl>
+      </div>
+      <div class="nx-foot">
+        <small>Dijadwalkan oleh <b>${E(CURRENT_USER?.name || "-")}</b></small>
+        <button type="submit" class="nx-btn dark">Simpan jadwal</button>
+      </div>
+    </form>`,
+    );
+    const upd = () => {
+      const h = +$("blHoles")?.value || 0;
+      const k = +$("blKg")?.value || 0;
+      const out = $("blPf");
+      if (out) out.textContent = h ? (k / h).toFixed(1) + " kg" : "—";
+    };
+    upd();
+  }
+
+  /* ---------- Modal: Mill (Mile 74) & Portsite ---------- */
+  function openMillPortModal() {
+    const lm = areaLiveMetrics(S.area);
+    const m = lm.millMetrics || {};
+    const p = lm.portsiteMetrics || {};
+    const vp = clamp(Number(p.vesselProgressPct) || 0, 0, 100);
+    const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
+    openModal(
+      "millport",
+      `Mill (Mile 74) & Portsite Amamapare — ${A().short}`,
+      `<div class="nx">
+      <section class="nx-kpis">
+        <div><small>SAG Mill</small><b>${fmt(m.sagThroughputTph || 0)}<i>tph</i></b></div>
+        <div><small>Ball Mill</small><b>${fmt(m.ballThroughputTph || 0)}<i>tph</i></b></div>
+        <div><small>Recovery Cu</small><b>${m.cuRecoveryPct || 0}<i>%</i></b><em>Au ${m.auRecoveryPct || 0}%</em></div>
+        <div><small>Stockpile</small><b>${fmt(p.stockpileDmt || 0)}<i>dmt</i></b></div>
+      </section>
+      <div class="nx-cols">
+        <section class="nx-spec">
+          <h4>Konsentrator<small>Mile 74</small></h4>
+          <dl>
+            ${row("Kadar Cu konsentrat", `${m.concGradeCuPct || 0}%`)}
+            ${row("Kelembapan filter cake", `${m.concMoisturePct || 0}%`)}
+            ${row("Densitas slurry", `${m.slurryDensityPct || 0}% solid`)}
+            ${row("Tekanan pipa konsentrat", `${p.pipelinePressureBar || 0} bar`)}
+          </dl>
+        </section>
+        <section class="nx-spec">
+          <h4>Pengapalan<small>Portsite Amamapare</small></h4>
+          <dl>
+            ${row("Kapal sandar", E(p.vesselName || "-"))}
+            ${row("Progres muat", `${vp}%`)}
+          </dl>
+          <div class="nx-meter"><i style="width:${vp}%"></i></div>
+          <dl>
+            ${row("Laju dewatering", `${p.dewateringRateTph || 0} tph`)}
+            ${row("Estimasi selesai", E(p.vesselEta || "-"))}
+          </dl>
+        </section>
+      </div>
+    </div>`,
     );
   }
+
+  /* ---------- Listener pendukung (tempel sekali, di dekat listener global lain) ---------- */
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest("[data-nxseg]");
+    if (!b) return;
+    const g = b.closest(".nx-opts");
+    if (!g) return;
+    g.querySelectorAll("[data-nxseg]").forEach((x) =>
+      x.classList.toggle("on", x === b),
+    );
+    const h = document.getElementById(g.dataset.for);
+    if (h) h.value = b.dataset.v;
+  });
+  document.addEventListener("input", (e) => {
+    if (e.target.id !== "blHoles" && e.target.id !== "blKg") return;
+    const h = +($("blHoles")?.value || 0);
+    const k = +($("blKg")?.value || 0);
+    const out = $("blPf");
+    if (out) out.textContent = h ? (k / h).toFixed(1) + " kg" : "—";
+  });
 
   const ROC_TEMPLATES = [
     {
