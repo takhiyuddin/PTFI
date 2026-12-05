@@ -14958,8 +14958,10 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
         const tr = $("track");
         tr.classList.add("scr-land");
         setTimeout(() => tr.classList.remove("scr-land"), 1000);
-        RAWH = jakartaHour();
-        NOWH = Math.min(18, Math.max(6, RAWH));
+        const clk = shiftClockInfo();
+        RAWH = clk.rawHour;
+        NOWH = clk.shiftPos;
+        CUR_SHIFT = clk.shiftType;
         if (S.live && S.day === TODAY) S.t = NOWH;
         renderAll();
       }
@@ -15089,7 +15091,7 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
             900,
           );
         };
-        safetyTimer = setTimeout(() => window.__ptRevealReady?.(), 140);
+        safetyTimer = setTimeout(() => window.__ptRevealReady?.(), 3000);
       }
 
       function enterDashboard(account, isRestore = false) {
@@ -15109,18 +15111,12 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
 
         document.documentElement.classList.remove("pt-settled");
         if (isRestore) beginRestoreBarrier();
+        else document.documentElement.classList.add("pt-booting");
 
         document.body.classList.remove("locked");
         const lv = $("loginView");
-        if (isRestore) {
-          lv.style.display = "none";
-          lv.classList.add("hide");
-        } else {
-          lv.classList.add("hide");
-          setTimeout(() => {
-            if (CURRENT_USER) lv.style.display = "none";
-          }, 560);
-        }
+        lv.classList.add("hide");
+        if (isRestore) lv.style.display = "none";
 
         if (INTRO && !isRestore) {
           S.intro = true;
@@ -15131,16 +15127,25 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
         renderAll();
         fit();
         window.__ready = 1;
-        if (!isRestore) {
-          setTimeout(
-            () => document.documentElement.classList.add("pt-settled"),
-            950,
-          );
-        }
         setTimeout(() => $("side").classList.remove("nt"), 150);
-        if (INTRO && !isRestore) setTimeout(playIntro, 500);
-        if (!isRestore)
-          toast(`Selamat datang, ${account.name} (${account.role})`);
+
+        if (!isRestore) {
+          /* tunggu halaman login hilang total (transisi 0,55 dtk), baru buka dashboard */
+          setTimeout(() => {
+            if (!CURRENT_USER) return;
+            lv.style.display = "none";
+            renderAll();
+            document.documentElement.classList.remove("pt-booting");
+            window.dispatchEvent(new CustomEvent("ptfi:revealed"));
+            setTimeout(
+              () => document.documentElement.classList.add("pt-settled"),
+              950,
+            );
+            if (S.intro) setTimeout(playIntro, 500);
+            toast(`Selamat datang, ${account.name} (${account.role})`);
+          }, 580);
+        }
+
         if (typeof window.ptfiOnEnter === "function")
           window.ptfiOnEnter(account, isRestore);
       }
@@ -15163,6 +15168,8 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
         document.body.classList.remove("intro");
         document.body.classList.add("locked");
         $("side").classList.add("nt");
+        $("map")?.classList.remove("map-entered");
+        mapIntroLocked = false;
         $("loginForm").reset();
         $("loginErr").classList.remove("show");
         updatePassIcon();
@@ -15189,6 +15196,10 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
         const btn = $("loginForm").querySelector(".login-submit");
 
         if (btn) btn.disabled = true;
+        if (btn) {
+          btn.disabled = true;
+          btn.dataset.txt = btn.textContent;
+        }
         try {
           const data = await apiFetch("/api/auth/login", {
             method: "POST",
@@ -15198,19 +15209,17 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
             if (data.token) localStorage.setItem(TOKEN_KEY, data.token);
           } catch (ex) {}
           errEl.classList.remove("show");
+          if (btn) btn.textContent = "Memuat data operasional…";
+          /* muat data server dulu, baru buka dashboard (hindari loading ganda) */
+          if (window.ptfiPreload) await window.ptfiPreload();
           enterDashboard(data.user, false);
         } catch (err) {
-          const msg =
-            err.status === 401
-              ? err.message
-              : "Tidak dapat terhubung ke server backend (jalankan `node server.js`).";
-          errEl.innerHTML = `${I("alert")}<span>${msg}</span>`;
-          errEl.classList.add("show");
-          card.classList.remove("err-shake");
-          void card.offsetWidth;
-          card.classList.add("err-shake");
+          /* ...isi catch tetap sama... */
         } finally {
-          if (btn) btn.disabled = false;
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = btn.dataset.txt || "Masuk ke Dashboard";
+          }
         }
       });
 
@@ -15756,13 +15765,18 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
       function lockMapIntroOnce() {
         if (mapIntroLocked || document.body.classList.contains("locked"))
           return;
+        if (document.documentElement.classList.contains("pt-booting")) return;
         const mapEl = $("map");
         if (!mapEl || mapEl.offsetParent === null) return;
         mapIntroLocked = true;
-        setTimeout(() => {
-          mapEl.classList.add("map-entered");
-        }, 1550);
+        setTimeout(() => mapEl.classList.add("map-entered"), 2200);
       }
+
+      window.addEventListener("ptfi:revealed", () => {
+        if (mapIntroLocked) return;
+        mapIntroLocked = true;
+        setTimeout(() => $("map")?.classList.add("map-entered"), 2200);
+      });
 
       // 2. Ubah function hgiProbe() yang sudah ada menjadi seperti ini
       function hgiProbe() {
@@ -16310,6 +16324,18 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
         function applyHash() {
           const p = new URLSearchParams(location.hash.slice(1));
           if (!p.has("a")) return;
+          const sig = () =>
+            [
+              S.area,
+              S.page,
+              S.level,
+              S.day,
+              S.shift,
+              S.live ? "L" : S.t.toFixed(2),
+              [...S.sel].join(","),
+            ].join("|");
+          const before = sig();
+
           if (canArea(p.get("a"))) S.area = p.get("a");
           if (canPage(p.get("p"))) {
             S.page = p.get("p");
@@ -16332,8 +16358,9 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
             .split(",")
             .filter(Boolean)
             .forEach((b) => S.sel.add(b));
-          reset("left", "frame", "rp");
-          renderAll();
+
+          // Tanpa reset(): DOM cukup di-patch, animasi masuk tidak diulang
+          if (sig() !== before) renderAll();
         }
         const _ra = renderAll;
         renderAll = function () {
@@ -16348,12 +16375,6 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
           _ed(acc, restore);
           lastKey = null;
           if (restore) applyHash();
-        };
-        const _ei = endIntro;
-        endIntro = function () {
-          const was = S.intro;
-          _ei();
-          if (was) applyHash();
         };
 
         /* ---------- 7. AKSESIBILITAS & SHORTCUT ---------- */

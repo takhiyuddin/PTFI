@@ -212,7 +212,7 @@
   }
 
   function safeRenderAll() {
-    if (!CURRENT_USER || S.pd) return;
+    if (!CURRENT_USER || S.pd || S.intro) return;
     const active = document.activeElement;
     const isTyping =
       active &&
@@ -344,10 +344,32 @@
     lastCritAlarmSet = curCrit;
   }
 
-  window.ptfiOnEnter = function () {
+  let preloaded = false;
+  window.ptfiPreload = async function () {
+    preloaded = false;
+    try {
+      const data = await window.ptfiApiFetch("/api/ops/bootstrap");
+      applyBootstrap(data);
+      const feeds = await window
+        .ptfiApiFetch("/api/cctv/feeds")
+        .catch(() => ({ feeds: [] }));
+      window.PTFI_DOMAIN.cctvFeeds = feeds.feeds || [];
+      preloaded = true;
+    } catch {
+      preloaded = false;
+    }
+  };
+
+  window.ptfiOnEnter = function (acc, isRestore) {
     bootstrapReadyCalled = false;
     lastDomainKey = "";
-    bootstrapFromServer();
+    if (!isRestore && preloaded) {
+      /* data sudah dimuat sebelum dashboard tampil: jangan ambil & render ulang */
+      preloaded = false;
+      bootstrapReadyCalled = true;
+    } else {
+      bootstrapFromServer();
+    }
     connectSSE();
     resetIdleTimer();
   };
@@ -462,10 +484,14 @@
           } catch {}
         }
         ov("ok", "Terverifikasi", verified.user.name);
-        setTimeout(() => {
+        setTimeout(async () => {
           ovHide();
-          if (onUnlockedUser) onUnlockedUser(verified.user);
-          else enterDashboard(verified.user, false);
+          if (onUnlockedUser) {
+            onUnlockedUser(verified.user);
+            return;
+          }
+          if (window.ptfiPreload) await window.ptfiPreload(); // sama seperti login password
+          enterDashboard(verified.user, false);
         }, 700);
       } catch (err) {
         ov("fail", "Gagal", err.message || "Verifikasi biometrik gagal");

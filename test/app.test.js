@@ -40,7 +40,9 @@ function cborEncode(val) {
   if (typeof val === "string") {
     const s = Buffer.from(val, "utf8");
     const h =
-      s.length < 24 ? Buffer.from([0x60 | s.length]) : Buffer.from([0x78, s.length]);
+      s.length < 24
+        ? Buffer.from([0x60 | s.length])
+        : Buffer.from([0x78, s.length]);
     return Buffer.concat([h, s]);
   }
   if (val instanceof Map) {
@@ -75,56 +77,149 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
   });
 
   it("removes plaintext passwords and fixes all 4 reported frontend issues in index.html", () => {
-    const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
-    const feat = fs.readFileSync(path.join(__dirname, "..", "features.js"), "utf8");
+    const html = fs.readFileSync(
+      path.join(__dirname, "..", "index.html"),
+      "utf8",
+    );
+    const feat = fs.readFileSync(
+      path.join(__dirname, "..", "features.js"),
+      "utf8",
+    );
 
     // 1. No plaintext credentials in frontend
-    for (const secret of ["Tz4#vR8mQ", "Kp9$wX3nB", "Mv6&jT2cY", "Qd3!sL8xN", "Hf8@rB5kV"]) {
-      assert.equal(html.includes(secret), false, "Plaintext password found in index.html");
-      assert.equal(feat.includes(secret), false, "Plaintext password found in features.js");
+    for (const secret of [
+      "Tz4#vR8mQ",
+      "Kp9$wX3nB",
+      "Mv6&jT2cY",
+      "Qd3!sL8xN",
+      "Hf8@rB5kV",
+    ]) {
+      assert.equal(
+        html.includes(secret),
+        false,
+        "Plaintext password found in index.html",
+      );
+      assert.equal(
+        feat.includes(secret),
+        false,
+        "Plaintext password found in features.js",
+      );
     }
 
     // 2. streamSVG no duplicate DA
-    const streamSection = html.slice(html.indexOf("function streamSVG()"), html.indexOf("function renderRight()"));
+    const streamSection = html.slice(
+      html.indexOf("function streamSVG()"),
+      html.indexOf("function renderRight()"),
+    );
     const daLabels = streamSection.match(/\["DA",/g) || [];
-    assert.equal(daLabels.length, 1, "Expected DA label exactly once in streamSVG");
+    assert.equal(
+      daLabels.length,
+      1,
+      "Expected DA label exactly once in streamSVG",
+    );
 
     // 3. computeAlarms checks S.mute[k + i] for ecologyMetrics
     const ecoStart = html.indexOf("lm.ecologyMetrics.forEach");
     const ecoEnd = html.indexOf("a.blocks", ecoStart);
     const ecoAlarmBlock = html.slice(ecoStart, ecoEnd);
-    assert.ok(ecoAlarmBlock.includes("if (S.mute[k + i]) return;"), "Ecology alarm mute check missing");
+    assert.ok(
+      ecoAlarmBlock.includes("if (S.mute[k + i]) return;"),
+      "Ecology alarm mute check missing",
+    );
 
     // 4. qfData respects S.rstat filter
-    const qfBlock = html.slice(html.indexOf("function qfData()"), html.indexOf("function qfChart("));
+    const qfBlock = html.slice(
+      html.indexOf("function qfData()"),
+      html.indexOf("function qfChart("),
+    );
     assert.ok(qfBlock.includes("S.rstat"), "qfData must filter by S.rstat");
 
     // 5. renderSide renders .sch search button
-    const sideBlock = html.slice(html.indexOf("function renderSide()"), html.indexOf("function renderMobDock()"));
-    assert.ok(sideBlock.includes('class="sch"'), "renderSide must render .sch button");
+    const sideBlock = html.slice(
+      html.indexOf("function renderSide()"),
+      html.indexOf("function renderMobDock()"),
+    );
+    assert.ok(
+      sideBlock.includes('class="sch"'),
+      "renderSide must render .sch button",
+    );
 
     // 6. JS syntax checks on features.js & inline scripts in index.html
     new vm.Script(feat, { filename: "features.js" });
-    const scripts = [...html.matchAll(/<script(?:\s+[^>]*)?>([\s\S]*?)<\/script>/g)];
+    const scripts = [
+      ...html.matchAll(/<script(?:\s+[^>]*)?>([\s\S]*?)<\/script>/g),
+    ];
     scripts.forEach((m, i) => {
-      if (m[1].trim()) new vm.Script(m[1], { filename: `index-inline-${i}.js` });
+      if (m[1].trim())
+        new vm.Script(m[1], { filename: `index-inline-${i}.js` });
     });
 
     // 7. Dark mode removed, flex header & icon alignment, ROC Command Center UI
-    const fcss = fs.readFileSync(path.join(__dirname, "..", "features.css"), "utf8");
-    assert.equal(fcss.includes("html.dark"), false, "html.dark CSS should be removed");
-    assert.equal(feat.includes("applyTheme"), false, "Dark mode applyTheme should be removed");
-    assert.equal(feat.includes('data-a="theme"'), false, "Dark mode toggle button should be removed");
-    assert.ok(feat.includes('classList.remove("dark")'), "Should clear any stored dark class");
-    assert.ok(html.includes("flex: 1 1 0;"), "Header title track must flex-shrink cleanly");
-    assert.ok(html.includes("display: inline-flex;"), ".btn must align icons with flex");
-    assert.ok(html.includes("pt-hrmore-dd"), "Header overflow menu container missing");
-    assert.ok(html.includes('class="cf-name"'), "Card footer label ellipsis wrapper missing");
-    assert.ok(html.includes("max-width: 100%;") && (html.includes(">Live<") || html.includes('"Ke Live"')), "Daypill must constrain width cleanly");
-    assert.ok(html.includes("cubic-bezier(0.22, 1, 0.36, 1)") && html.includes("pt-settled") && html.includes("pt-booting"), "Fluid reload entrance & barrier missing");
-    assert.ok(fcss.includes(".frame.eco-frame") && feat.includes("eco-frame"), "Ecology spatial map eco-frame layout missing");
-    assert.ok(feat.includes("dm-tarp-hero") && feat.includes("dm-strip3") && feat.includes("dm-pipe") && feat.includes("dmRingSVG"), "Modernized Personnel/Safety/Ecology single-surface UI missing");
-    assert.ok(feat.includes("pt-roc") && feat.includes("pt-sec-grid"), "Redesigned ROC & security grid missing");
+    const fcss = fs.readFileSync(
+      path.join(__dirname, "..", "features.css"),
+      "utf8",
+    );
+    assert.equal(
+      fcss.includes("html.dark"),
+      false,
+      "html.dark CSS should be removed",
+    );
+    assert.equal(
+      feat.includes("applyTheme"),
+      false,
+      "Dark mode applyTheme should be removed",
+    );
+    assert.equal(
+      feat.includes('data-a="theme"'),
+      false,
+      "Dark mode toggle button should be removed",
+    );
+    assert.ok(
+      feat.includes('classList.remove("dark")'),
+      "Should clear any stored dark class",
+    );
+    assert.ok(
+      html.includes("flex: 1 1 0;"),
+      "Header title track must flex-shrink cleanly",
+    );
+    assert.ok(
+      html.includes("display: inline-flex;"),
+      ".btn must align icons with flex",
+    );
+    assert.ok(
+      html.includes("pt-hrmore-dd"),
+      "Header overflow menu container missing",
+    );
+    assert.ok(
+      html.includes('class="cf-name"'),
+      "Card footer label ellipsis wrapper missing",
+    );
+    assert.ok(
+      html.includes("max-width: 100%;") &&
+        (html.includes(">Live<") || html.includes('"Ke Live"')),
+      "Daypill must constrain width cleanly",
+    );
+    assert.ok(
+      html.includes("cubic-bezier(0.22, 1, 0.36, 1)") &&
+        html.includes("pt-settled") &&
+        html.includes("pt-booting"),
+      "Fluid reload entrance & barrier missing",
+    );
+    assert.ok(
+      fcss.includes(".frame.eco-frame") && feat.includes("eco-frame"),
+      "Ecology spatial map eco-frame layout missing",
+    );
+    assert.ok(
+      feat.includes("dm-tarp-hero") &&
+        feat.includes("dm-strip3") &&
+        feat.includes("dm-pipe") &&
+        feat.includes("dmRingSVG"),
+      "Modernized Personnel/Safety/Ecology single-surface UI missing",
+    );
+    assert.ok(
+      feat.includes("pt-roc") && feat.includes("pt-sec-grid"),
+      "Redesigned ROC & security grid missing",
+    );
   });
 
   it("authenticates users via scrypt, enforces RBAC, supports change-password & user management", async () => {
@@ -140,20 +235,32 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
     const dirLogin = await reqJson("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "mine.director", password: "Tz4#vR8mQ!2kLp" }),
+      body: JSON.stringify({
+        username: "mine.director",
+        password: "Tz4#vR8mQ!2kLp",
+      }),
     });
     assert.equal(dirLogin.status, 200);
     assert.equal(dirLogin.data.user.user, "mine.director");
-    const dirAuth = { Authorization: `Bearer ${dirLogin.data.token}`, "Content-Type": "application/json" };
+    const dirAuth = {
+      Authorization: `Bearer ${dirLogin.data.token}`,
+      "Content-Type": "application/json",
+    };
 
     // Valid Production Superintendent login by EmpID
     const opsLogin = await reqJson("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "FI-240283", password: "Kp9$wX3nB@7dHe" }),
+      body: JSON.stringify({
+        username: "FI-240283",
+        password: "Kp9$wX3nB@7dHe",
+      }),
     });
     assert.equal(opsLogin.status, 200);
-    const opsAuth = { Authorization: `Bearer ${opsLogin.data.token}`, "Content-Type": "application/json" };
+    const opsAuth = {
+      Authorization: `Bearer ${opsLogin.data.token}`,
+      "Content-Type": "application/json",
+    };
 
     // Non-director blocked from /api/users
     const opsUsers = await reqJson("/api/users", { headers: opsAuth });
@@ -179,10 +286,16 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
     const nightLogin = await reqJson("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "shift.malam", password: "NightPass#2026" }),
+      body: JSON.stringify({
+        username: "shift.malam",
+        password: "NightPass#2026",
+      }),
     });
     assert.equal(nightLogin.status, 200);
-    const nightAuth = { Authorization: `Bearer ${nightLogin.data.token}`, "Content-Type": "application/json" };
+    const nightAuth = {
+      Authorization: `Bearer ${nightLogin.data.token}`,
+      "Content-Type": "application/json",
+    };
 
     const unlockOk = await reqJson("/api/auth/unlock", {
       method: "POST",
@@ -194,7 +307,10 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
     const chg = await reqJson("/api/auth/change-password", {
       method: "POST",
       headers: nightAuth,
-      body: JSON.stringify({ currentPassword: "NightPass#2026", newPassword: "NewNightPass#2026" }),
+      body: JSON.stringify({
+        currentPassword: "NightPass#2026",
+        newPassword: "NewNightPass#2026",
+      }),
     });
     assert.equal(chg.status, 200);
   });
@@ -203,9 +319,15 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
     const login = await reqJson("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "ug.safety", password: "Qd3!sL8xN$4gWb" }),
+      body: JSON.stringify({
+        username: "ug.safety",
+        password: "Qd3!sL8xN$4gWb",
+      }),
     });
-    const authHdr = { Authorization: `Bearer ${login.data.token}`, "Content-Type": "application/json" };
+    const authHdr = {
+      Authorization: `Bearer ${login.data.token}`,
+      "Content-Type": "application/json",
+    };
 
     // Request registration challenge
     const regOpts = await reqJson("/api/auth/webauthn/register-options", {
@@ -216,7 +338,9 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
     assert.equal(regOpts.status, 200);
 
     // Simulate platform EC P-256 authenticator keypair
-    const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", {
+      namedCurve: "P-256",
+    });
     const jwk = publicKey.export({ format: "jwk" });
     const coseMap = new Map([
       [1, 2],
@@ -227,7 +351,10 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
     ]);
     const coseBuf = cborEncode(coseMap);
     const credId = crypto.randomBytes(16);
-    const rpIdHash = crypto.createHash("sha256").update(regOpts.data.rp.id).digest();
+    const rpIdHash = crypto
+      .createHash("sha256")
+      .update(regOpts.data.rp.id)
+      .digest();
     const lenBuf = Buffer.alloc(2);
     lenBuf.writeUInt16BE(credId.length, 0);
     const authData = Buffer.concat([
@@ -239,7 +366,12 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
       credId,
       coseBuf,
     ]);
-    const attObj = cborEncode(new Map([["fmt", "none"], ["authData", authData]]));
+    const attObj = cborEncode(
+      new Map([
+        ["fmt", "none"],
+        ["authData", authData],
+      ]),
+    );
     const clientDataReg = Buffer.from(
       JSON.stringify({
         type: "webauthn.create",
@@ -305,9 +437,15 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
     const login = await reqJson("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "mine.director", password: "Tz4#vR8mQ!2kLp" }),
+      body: JSON.stringify({
+        username: "mine.director",
+        password: "Tz4#vR8mQ!2kLp",
+      }),
     });
-    const hdr = { Authorization: `Bearer ${login.data.token}`, "Content-Type": "application/json" };
+    const hdr = {
+      Authorization: `Bearer ${login.data.token}`,
+      "Content-Type": "application/json",
+    };
 
     const boot = await reqJson("/api/ops/bootstrap", { headers: hdr });
     assert.equal(boot.status, 200);
@@ -319,14 +457,25 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
     const lockRes = await reqJson("/api/ops/action", {
       method: "POST",
       headers: hdr,
-      body: JSON.stringify({ kind: "lock", area: "GBC", id: "LHD-GBC-01", value: true }),
+      body: JSON.stringify({
+        kind: "lock",
+        area: "GBC",
+        id: "LHD-GBC-01",
+        value: true,
+      }),
     });
     assert.equal(lockRes.status, 200);
 
     const assignBlocked = await reqJson("/api/ops/action", {
       method: "POST",
       headers: hdr,
-      body: JSON.stringify({ kind: "assign", area: "GBC", id: "LHD-GBC-01", value: "BB", reason: "test" }),
+      body: JSON.stringify({
+        kind: "assign",
+        area: "GBC",
+        id: "LHD-GBC-01",
+        value: "BB",
+        reason: "test",
+      }),
     });
     assert.equal(assignBlocked.status, 409);
 
@@ -334,15 +483,23 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
     const wo = await reqJson("/api/work-orders", {
       method: "POST",
       headers: hdr,
-      body: JSON.stringify({ unitId: "UGT-GBC-04", area: "GBC", title: "Ganti sensor", etaHours: 2 }),
+      body: JSON.stringify({
+        unitId: "UGT-GBC-04",
+        area: "GBC",
+        title: "Ganti sensor",
+        etaHours: 2,
+      }),
     });
     assert.equal(wo.status, 201);
 
-    const woDone = await reqJson(`/api/work-orders/${encodeURIComponent(wo.data.id)}`, {
-      method: "PATCH",
-      headers: hdr,
-      body: JSON.stringify({ status: "completed" }),
-    });
+    const woDone = await reqJson(
+      `/api/work-orders/${encodeURIComponent(wo.data.id)}`,
+      {
+        method: "PATCH",
+        headers: hdr,
+        body: JSON.stringify({ status: "completed" }),
+      },
+    );
     assert.equal(woDone.status, 200);
     assert.equal(woDone.data.ops.unitSt["UGT-GBC-04"], "ok");
 
@@ -350,14 +507,24 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
     const inc = await reqJson("/api/incidents", {
       method: "POST",
       headers: hdr,
-      body: JSON.stringify({ area: "GBC", category: "K3", severity: "warn", title: "Debu Panel AD", description: "Water spray dinyalakan" }),
+      body: JSON.stringify({
+        area: "GBC",
+        category: "K3",
+        severity: "warn",
+        title: "Debu Panel AD",
+        description: "Water spray dinyalakan",
+      }),
     });
     assert.equal(inc.status, 201);
 
     const bc = await reqJson("/api/broadcasts", {
       method: "POST",
       headers: hdr,
-      body: JSON.stringify({ area: "ALL", priority: "info", message: "Koordinasi shift malam lancar" }),
+      body: JSON.stringify({
+        area: "ALL",
+        priority: "info",
+        message: "Koordinasi shift malam lancar",
+      }),
     });
     assert.equal(bc.status, 201);
 
@@ -373,7 +540,11 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
     const bl = await reqJson("/api/blasts", {
       method: "POST",
       headers: hdr,
-      body: JSON.stringify({ area: "GBC", blockId: "BA", scheduledTime: "23:00 WIB" }),
+      body: JSON.stringify({
+        area: "GBC",
+        blockId: "BA",
+        scheduledTime: "23:00 WIB",
+      }),
     });
     assert.equal(bl.status, 201);
 
@@ -382,7 +553,13 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
     assert.ok(pers.data.personnel.length >= 5);
 
     // Static assets & SSE real-time stream check
-    for (const staticPath of ["/", "/features.css", "/features.js", "/manifest.webmanifest", "/sw.js"]) {
+    for (const staticPath of [
+      "/",
+      "/features.css",
+      "/features.js",
+      "/manifest.webmanifest",
+      "/sw.js",
+    ]) {
       const r = await fetch(baseUrl + staticPath);
       assert.equal(r.status, 200, "Failed static path " + staticPath);
       await r.text();
