@@ -1055,81 +1055,6 @@
     );
   }
 
-  /* ---------- Ekologi, ModADA & ARD ---------- */
-  function renderEcologyRight(anim = false) {
-    const lm = areaLiveMetrics(S.area);
-    const em = lm.ecologyMetrics || A().ecologyMetrics;
-    const okOf = (m) => m.ph >= 6.6 && m.tss <= 40;
-    const okN = em.filter(okOf).length;
-    const minPh = Math.min(...em.map((x) => x.ph));
-    const maxTss = Math.max(...em.map((x) => x.tss));
-    const bad = em.length - okN;
-    const tone = bad === 0 ? "" : maxTss > 40 ? "crit" : "warn";
-    const incs = (window.PTFI_DOMAIN.incidents || []).filter(
-      (i) => i.area === S.area && i.category === "Lingkungan",
-    );
-
-    patch(
-      $("rp"),
-      `<div class="nx ${anim ? "nx-anim" : ""}">
-      <header class="nx-hd">
-        <div><p class="nx-ey">${E(A().name)} · Baku mutu air</p><h3>Ekologi &amp; ARD</h3></div>
-        <button class="nx-btn dark" data-a="newinc">${I("plus")}Catat sampel</button>
-      </header>
-
-      <section class="nx-sum ${tone}">
-        <div class="nx-sum-main">
-          <span class="nx-pulse"></span>
-          <div>
-            <b>${bad === 0 ? "Seluruh titik sesuai baku mutu" : `${bad} titik perlu dipantau`}</b>
-            <small>${okN} dari ${em.length} titik memenuhi pH ≥ 6,6 dan TSS ≤ 40 mg/L.</small>
-          </div>
-        </div>
-        <div class="nx-sum-stats">
-          <div><small>pH terendah</small><b class="${minPh < 6.6 ? "mid" : ""}">${minPh.toFixed(2)}</b></div>
-          <div><small>TSS tertinggi</small><b class="${maxTss > 40 ? "bad" : ""}">${maxTss}<i>mg/L</i></b></div>
-        </div>
-      </section>
-
-      <h4 class="nx-sh">Titik pemantauan<span>${okN} dari ${em.length} patuh</span></h4>
-      <ul class="nx-rows">${em
-        .map((m, i) => {
-          const ok = okOf(m);
-          const util = clamp(Math.round((m.val / m.cap) * 100), 0, 100);
-          return `<li class="nx-row">
-            <div class="nx-row-top">
-              <b>${E(ECO[i])}</b>
-              <span class="nx-st ${ok ? "" : "warn"}">${ok ? "Patuh" : "Dosing aktif"}</span>
-            </div>
-            <div class="nx-vals">
-              <div><small>pH air</small><b class="${m.ph < 6.6 ? "mid" : ""}">${m.ph.toFixed(2)}</b></div>
-              <div><small>TSS</small><b class="${m.tss > 40 ? "bad" : ""}">${m.tss}<i>mg/L</i></b></div>
-              <div><small>Utilisasi</small><b>${util}<i>%</i></b></div>
-            </div>
-            <div class="nx-meter ${ok ? "" : "warn"}"><i style="width:${util}%"></i></div>
-          </li>`;
-        })
-        .join("")}</ul>
-
-      <h4 class="nx-sh">Log lingkungan<span>${incs.length} catatan</span></h4>
-      ${
-        incs.length
-          ? `<ol class="nx-tl">${incs
-              .map(
-                (
-                  inc,
-                ) => `<li class="nx-tl-i ${inc.status === "closed" ? "done" : "warn"}">
-                  <div class="nx-tl-h"><span class="nx-tl-t">${E(inc.title)}</span><span class="nx-st ${inc.status === "closed" ? "mute" : "warn"}">${inc.status === "closed" ? "Selesai" : "Ditinjau"}</span></div>
-                  <p class="nx-note">${E(inc.description)}</p>
-                </li>`,
-              )
-              .join("")}</ol>`
-          : `<div class="nx-rows"><div class="nx-empty"><b>Tidak ada deviasi</b>Kualitas air dan sedimentasi di area ini sesuai baku mutu.</div></div>`
-      }
-    </div>`,
-    );
-  }
-
   /* ---------- Interactive Modals (Assign Picker, Route Picker, CMMS WO, Mill/Portsite, Broadcast, Incident, Blast, User Mgmt, Change Password) ---------- */
   function openBlockAssignModal(uid) {
     const u = fleet().find((x) => x.id === uid);
@@ -1155,6 +1080,289 @@
        <label style="font-size:12.5px;display:block">Alasan pengalihan (wajib untuk audit):<input id="assignReason" class="sinput" placeholder="Mis. optimasi antrean drawpoint" style="margin-top:6px" /></label>`,
     );
   }
+
+  /* ---------- CMMS Work Orders — Full Screen ---------- */
+  Object.assign(PS, {
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    box: '<path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
+  });
+
+  let woState = { st: "ALL", q: "", create: false };
+
+  const WO_PRIO = {
+    critical: ["Kritis", "r"],
+    high: ["Tinggi", "y"],
+    medium: ["Sedang", "b"],
+  };
+  const WO_ST = {
+    open: "Menunggu",
+    in_progress: "Dikerjakan",
+    completed: "Selesai",
+  };
+  const WO_STEPS = ["open", "in_progress", "completed"];
+
+  function woCanEdit() {
+    return (
+      CURRENT_USER && ["mine.director", "ops.prod"].includes(CURRENT_USER.user)
+    );
+  }
+
+  function woFiltered() {
+    const q = woState.q.trim().toLowerCase();
+    const rank = { open: 1, in_progress: 0, completed: 2 };
+    const pr = { critical: 0, high: 1, medium: 2 };
+    return (window.PTFI_DOMAIN.workOrders || [])
+      .filter((w) => {
+        if (woState.st !== "ALL" && w.status !== woState.st) return false;
+        if (!q) return true;
+        return `${w.id} ${w.unit_id} ${w.title} ${w.technician} ${w.wo_type} ${w.parts}`
+          .toLowerCase()
+          .includes(q);
+      })
+      .sort(
+        (a, b) =>
+          (rank[a.status] ?? 3) - (rank[b.status] ?? 3) ||
+          (pr[a.priority] ?? 3) - (pr[b.priority] ?? 3),
+      );
+  }
+
+  function woCardHTML(w, idx, canWo) {
+    const [pLbl, pTone] = WO_PRIO[w.priority] || ["Normal", "b"];
+    const cur = Math.max(0, WO_STEPS.indexOf(w.status));
+    const done = w.status === "completed";
+    const stTone = done ? "g" : w.status === "in_progress" ? "y" : "";
+    const acts =
+      !canWo || done
+        ? ""
+        : `<div class="wo-acts">
+          ${w.status === "open" ? `<button type="button" class="wo-btn" data-wo="st" data-id="${E(w.id)}" data-v="in_progress">${I("wrench")}Mulai Kerjakan</button>` : ""}
+          <button type="button" class="wo-btn pri" data-wo="st" data-id="${E(w.id)}" data-v="completed">${I("check")}Tandai Selesai</button>
+        </div>`;
+    return `<article class="wo-card p-${pTone} ${done ? "done" : ""}" style="--d:${Math.min(idx, 9)}">
+      <div class="wo-c-top">
+        <div class="wo-c-id">
+          <span class="wo-unit">${I("wrench")}</span>
+          <div><b>${E(w.unit_id)}</b><small>${E(w.id)} · ${E(w.area)}</small></div>
+        </div>
+        <div class="wo-c-tags">
+          <span class="dm-tag ${pTone}">${pLbl}</span>
+          <span class="dm-tag ${stTone}"><i class="dot"></i>${WO_ST[w.status] || E(w.status)}</span>
+        </div>
+      </div>
+      <h4 class="wo-c-title">${E(w.title)}</h4>
+      <div class="wo-c-info">
+        <span>${I("log")}<em>Tipe</em><b>${E(w.wo_type)}</b></span>
+        <span>${I("users")}<em>Teknisi</em><b>${E(w.technician)}</b></span>
+        <span>${I("clock")}<em>ETR</em><b>${E(w.eta_hours)} jam</b></span>
+        <span>${I("box")}<em>Suku cadang</em><b>${E(w.parts || "-")}</b></span>
+      </div>
+      <div class="wo-flow">${WO_STEPS.map(
+        (s, i) =>
+          `<div class="wo-step ${i < cur || (done && i === cur) ? "done" : i === cur ? "cur" : ""}"><i></i><span>${WO_ST[s]}</span></div>`,
+      ).join("")}</div>
+      ${acts}
+    </article>`;
+  }
+
+  function woListHTML() {
+    const rows = woFiltered();
+    const canWo = woCanEdit();
+    if (!rows.length) {
+      return `<div class="wo-empty"><span>${I("wrench")}</span><b>Tidak ada work order</b><p>Belum ada pekerjaan yang cocok dengan filter atau kata kunci ini.</p></div>`;
+    }
+    return rows.map((w, i) => woCardHTML(w, i, canWo)).join("");
+  }
+
+  function renderWoList() {
+    const box = $("woBody");
+    if (box) box.innerHTML = woListHTML();
+  }
+
+  function woSetDrawer(open) {
+    woState.create = !!open && !!woCanEdit();
+    $("woDrawer")?.classList.toggle("open", woState.create);
+    $("woScrim")?.classList.toggle("open", woState.create);
+    $("woAddBtn")?.classList.toggle("on", woState.create);
+    if (woState.create) setTimeout(() => $("woTitle")?.focus(), 380);
+  }
+
+  function closeWorkOrders() {
+    woState.create = false;
+    const ov = $("woFs");
+    if (!ov) return;
+    ov.remove();
+    document.body.style.overflow = "";
+  }
+
+  function openWorkOrdersModal(filterUnitId = "") {
+    const wos = window.PTFI_DOMAIN.workOrders || [];
+    const areaUnits = fleet();
+    const canWo = woCanEdit();
+    let ov = $("woFs");
+    if (!ov) woState.create = false;
+    if (filterUnitId) woState.create = true;
+    if (!canWo) woState.create = false;
+
+    /* tutup modal / menu lain agar tidak tertinggal di belakang */
+    if (S.modal) {
+      S.modal = null;
+      renderModal();
+    }
+
+    const cnt = (f) => wos.filter(f).length;
+    const nOpen = cnt((w) => w.status === "open");
+    const nProg = cnt((w) => w.status === "in_progress");
+    const nDone = cnt((w) => w.status === "completed");
+    const nCrit = cnt(
+      (w) => w.priority === "critical" && w.status !== "completed",
+    );
+    const donePct = Math.round((nDone / (wos.length || 1)) * 100);
+
+    const kpi = [
+      ["Menunggu", nOpen, "b", "clock"],
+      ["Dikerjakan", nProg, "wo-or", "wrench"],
+      ["Kritis Aktif", nCrit, "r", "alert"],
+      ["Selesai", nDone, "g", "check"],
+    ]
+      .map(
+        (k, i) =>
+          `<div class="wo-kpi" style="--d:${i}"><span class="um-ic ${k[2]}">${I(k[3])}</span><div><b>${k[1]}</b><small>${k[0]}</small></div></div>`,
+      )
+      .join("");
+
+    const seg = [
+      ["ALL", "Semua", wos.length],
+      ["open", "Menunggu", nOpen],
+      ["in_progress", "Dikerjakan", nProg],
+      ["completed", "Selesai", nDone],
+    ]
+      .map(
+        ([k, l, n]) =>
+          `<button type="button" class="${woState.st === k ? "on" : ""}" data-wo="filt" data-v="${k}">${l}<em>${n}</em></button>`,
+      )
+      .join("");
+
+    const open = woState.create ? "open" : "";
+    const drawer = canWo
+      ? `<div class="umfs-scrim ${open}" id="woScrim" data-wo="closedrawer"></div>
+        <aside class="umfs-drawer wofs-drawer ${open}" id="woDrawer" aria-label="Buat work order baru">
+          <form id="woForm" class="umfs-form">
+            <div class="umfs-dh">
+              <div><b>Work Order Baru</b><small>Catat pekerjaan perawatan atau perbaikan unit armada.</small></div>
+              <button type="button" class="umfs-x ic" data-wo="closedrawer" aria-label="Tutup panel">×</button>
+            </div>
+            <div class="umfs-db">
+              <div class="wo-fields">
+                <label class="full">Unit Armada<select id="woUnit">${areaUnits.map((u) => `<option value="${E(u.id)}" ${u.id === filterUnitId ? "selected" : ""}>${E(u.id)} · ${E(u.n)}</option>`).join("")}</select></label>
+                <label>Jenis Pekerjaan<select id="woType"><option>Corrective</option><option>Breakdown</option><option>PM-250</option><option>PM-500</option></select></label>
+                <label>Prioritas<select id="woPrio"><option value="critical">Kritis</option><option value="high">Tinggi</option><option value="medium">Sedang</option></select></label>
+                <label class="full">Deskripsi Pekerjaan<input id="woTitle" required placeholder="Mis. penggantian selang hidrolik boom" autocomplete="off" /></label>
+                <label>Estimasi (jam)<input id="woEta" type="number" step="0.5" min="0" value="3.5" /></label>
+                <label>Suku Cadang<input id="woParts" placeholder="Filter / Seal Kit" autocomplete="off" /></label>
+                <label class="full">Teknisi<input id="woTech" value="Tim Mekanik UG" autocomplete="off" /></label>
+              </div>
+            </div>
+            <div class="umfs-df">
+              <button type="button" class="btn l" data-wo="closedrawer">Batal</button>
+              <button type="submit" class="btn">Buat Work Order</button>
+            </div>
+          </form>
+        </aside>`
+      : "";
+
+    const html = `
+      <header class="umfs-head"><div class="umfs-hin">
+        <div class="umfs-title">
+          <span class="um-ic wo-or">${I("wrench")}</span>
+          <div><small>Perawatan Armada · CMMS</small><h2>CMMS Maintenance &amp; Work Orders</h2></div>
+        </div>
+        <div class="umfs-hact">
+          ${canWo ? `<button type="button" class="um-add ${open ? "on" : ""}" id="woAddBtn" data-wo="new"><i>+</i>Work Order</button>` : ""}
+          <button type="button" class="umfs-x" data-wo="close" aria-label="Tutup layar penuh">Tutup<kbd>Esc</kbd></button>
+        </div>
+      </div></header>
+
+      <main class="umfs-main"><div class="umfs-inner">
+        <div class="wo-hero">
+          <div class="wo-kpis">${kpi}</div>
+          <div class="wo-prog">
+            <div><span>Penyelesaian keseluruhan</span><b>${donePct}%</b></div>
+            <div class="dm-bar"><i style="width:${donePct}%;background:linear-gradient(90deg,var(--gp),var(--green))"></i></div>
+          </div>
+        </div>
+        <div class="umfs-toolbar">
+          <label class="um-search">${I("search")}<input id="woSearch" type="search" autocomplete="off" placeholder="Cari unit, ID, teknisi, atau pekerjaan…" value="${E(woState.q)}" /></label>
+          <div class="um-seg wo-seg">${seg}</div>
+        </div>
+        <div class="wo-list" id="woBody">${woListHTML()}</div>
+      </div></main>
+      ${drawer}`;
+
+    const isNew = !ov;
+    if (isNew) {
+      ov = document.createElement("div");
+      ov.id = "woFs";
+      ov.className = "umfs wofs enter";
+      ov.setAttribute("role", "dialog");
+      ov.setAttribute("aria-modal", "true");
+      ov.setAttribute("aria-label", "CMMS Maintenance & Work Orders");
+      document.body.appendChild(ov);
+      document.body.style.overflow = "hidden";
+      setTimeout(() => ov.classList.remove("enter"), 500);
+    } else {
+      ov.classList.add("static"); /* render ulang tanpa animasi kartu */
+    }
+    const keepScroll = ov.querySelector(".umfs-main")?.scrollTop || 0;
+    ov.innerHTML = html;
+    const mainEl = ov.querySelector(".umfs-main");
+    if (mainEl) mainEl.scrollTop = keepScroll;
+    if (isNew && woState.create) setTimeout(() => $("woTitle")?.focus(), 380);
+  }
+
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest && e.target.closest("[data-wo]");
+    if (!el) return;
+    const k = el.dataset.wo;
+    if (k === "close") {
+      closeWorkOrders();
+    } else if (k === "new") {
+      woSetDrawer(!woState.create);
+    } else if (k === "closedrawer") {
+      woSetDrawer(false);
+    } else if (k === "st") {
+      act("wost", { id: el.dataset.id, v: el.dataset.v }, e);
+    } else if (k === "filt") {
+      woState.st = el.dataset.v || "ALL";
+      document
+        .querySelectorAll('#woFs [data-wo="filt"]')
+        .forEach((b) => b.classList.toggle("on", b.dataset.v === woState.st));
+      renderWoList();
+    }
+  });
+  document.addEventListener("input", (e) => {
+    if (e.target.id === "woSearch") {
+      woState.q = e.target.value;
+      renderWoList();
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !$("woFs")) return;
+    if ($("woDrawer")?.classList.contains("open")) woSetDrawer(false);
+    else closeWorkOrders();
+  });
+  /* tutup panel form setelah WO berhasil dikirim */
+  document.addEventListener("submit", (e) => {
+    if (e.target.id === "woForm") woState.create = false;
+  });
+
+  /* tutup layar penuh saat logout */
+  const _woPrevLogout = window.ptfiOnLogout;
+  window.ptfiOnLogout = function () {
+    _woPrevLogout?.();
+    closeWorkOrders();
+  };
 
   function openRoutePickerModal(uid) {
     const cur = (S.routeAlt && S.routeAlt[uid]) || false;

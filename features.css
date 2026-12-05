@@ -4132,3 +4132,50 @@ html.pt-settled .pt-live-pill {
 .nx-spec .nx-meter {
   margin: 4px 0 10px;
 }
+
+/* --- CMMS Work Orders — Full Screen --- */
+.wofs .umfs-inner {
+  max-width: 1440px;
+}
+.wofs .umfs-hin {
+  max-width: 1440px;
+}
+.wofs .wo-hero {
+  flex: none;
+}
+.wofs .wo-list {
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+}
+.wofs .wo-seg {
+  overflow-x: auto;
+}
+.wofs-drawer {
+  width: min(480px, 100%);
+}
+.wofs-drawer .wo-fields label {
+  min-width: 0;
+}
+.wofs-drawer .wo-fields input,
+.wofs-drawer .wo-fields select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.wofs.static .wo-card,
+.wofs.static .wo-kpi {
+  animation: none;
+}
+@media (max-width: 560px) {
+  .wofs .umfs-title small,
+  .wofs .umfs-title .um-ic {
+    display: none;
+  }
+  .wofs .umfs-title h2 {
+    font-size: 14.5px;
+    line-height: 1.25;
+    white-space: normal;
+  }
+}
