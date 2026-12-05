@@ -12657,7 +12657,8 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
             matched = actBlks
               .filter((b) => bk === "all" || b.id === bk)
               .filter(
-                (b) => stt === "all" || (stt === "ok" ? !b.flag : b.flag === stt),
+                (b) =>
+                  stt === "all" || (stt === "ok" ? !b.flag : b.flag === stt),
               ),
             bs0 =
               bk === "all" && stt === "all"
@@ -12675,7 +12676,10 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
               el += ef;
             }
             G.push({
-              l: g === 1 ? hh(6 + s) : `${hh(6 + s).slice(0, 2)}–${hh(6 + s + g).slice(0, 2)}`,
+              l:
+                g === 1
+                  ? hh(6 + s)
+                  : `${hh(6 + s).slice(0, 2)}–${hh(6 + s + g).slice(0, 2)}`,
               a: ac,
               b: tg,
               n: el > 0 ? ac - tg : null,
@@ -13191,7 +13195,9 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
           if (!isP) {
             const cCards = cs || cards();
             const sumA = cCards.reduce((s, c) => s + c.A[1], 0);
-            const avgPct = cCards.reduce((s, c) => s + c.pct, 0) / Math.max(1, cCards.length);
+            const avgPct =
+              cCards.reduce((s, c) => s + c.pct, 0) /
+              Math.max(1, cCards.length);
             const trendRows = Array.from({ length: 7 }, (_, i) => {
               const d = S.day - i;
               const rec = shiftRec(d, S.shift);
@@ -13200,37 +13206,49 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
             }).join("");
             body = card(
               `Tren 7 Shift Terakhir (${pg.toUpperCase()})`,
-              tb(["Tanggal & Shift", "Shift Boss", "Capaian Rata-rata", "Catatan / Alert"], trendRows),
+              tb(
+                [
+                  "Tanggal & Shift",
+                  "Shift Boss",
+                  "Capaian Rata-rata",
+                  "Catatan / Alert",
+                ],
+                trendRows,
+              ),
               `<span class="hint2">Total aktual saat ini: ${fmt(sumA)}</span>`,
             );
           } else {
-          const rows = [
-            ["Shift ini", f0],
-            ["Shift H-1", yd && yd.factor],
-            ["Rata-rata historis", avg7],
-          ]
-            .map(([l, f], j) => {
-              if (f == null)
-                return `<tr><td data-l="Pembanding">${l}</td><td data-l="Ditambang">—</td><td data-l="Selisih">Data tidak tersedia</td></tr>`;
-              const v = (P.L0.val / f0) * f,
-                d = v > 0 ? (P.L0.val / v - 1) * 100 : 0;
-              return `<tr><td data-l="Pembanding"><b>${l}</b></td><td data-l="Ditambang (jam yang sama)">${fmtB(v)} mt</td><td data-l="Selisih hari ini">${j === 0 ? "—" : `<b class="pct-${d >= 0 ? "g" : "r"}">${d >= 0 ? "+" : ""}${fmtD(d)}%</b>`}</td></tr>`;
-            })
-            .join("");
-          const gr = `<div class="qf-gr"><div class="qf-plot">${C.html}</div><div class="qf-side"><div class="qf-sc"><h5>Ditambang s.d. ${hh(S.t)}</h5><div class="v">${fmtB(P.L0.val)}<span>mt</span></div><div class="qf-dt">${I("cal")}${dLbl(S.day)} ${yr}</div></div><div class="qf-sc"><div class="qf-lg">${C.ser.map((s) => `<span><i style="background:${s.c}"></i>${s.n}</span>`).join("")}</div></div></div></div>`;
-          body =
-            card(
-              "Perbandingan Produksi",
-              gr,
-              `<span class="hint2">Kumulatif ditambang per jam (mt)</span>`,
-            ) +
-            card(
-              "Rincian Perbandingan",
-              tb(
-                ["Pembanding", "Ditambang (jam yang sama)", "Selisih hari ini"],
-                rows,
-              ),
-            );
+            const rows = [
+              ["Shift ini", f0],
+              ["Shift H-1", yd && yd.factor],
+              ["Rata-rata historis", avg7],
+            ]
+              .map(([l, f], j) => {
+                if (f == null)
+                  return `<tr><td data-l="Pembanding">${l}</td><td data-l="Ditambang">—</td><td data-l="Selisih">Data tidak tersedia</td></tr>`;
+                const v = (P.L0.val / f0) * f,
+                  d = v > 0 ? (P.L0.val / v - 1) * 100 : 0;
+                return `<tr><td data-l="Pembanding"><b>${l}</b></td><td data-l="Ditambang (jam yang sama)">${fmtB(v)} mt</td><td data-l="Selisih hari ini">${j === 0 ? "—" : `<b class="pct-${d >= 0 ? "g" : "r"}">${d >= 0 ? "+" : ""}${fmtD(d)}%</b>`}</td></tr>`;
+              })
+              .join("");
+            const gr = `<div class="qf-gr"><div class="qf-plot">${C.html}</div><div class="qf-side"><div class="qf-sc"><h5>Ditambang s.d. ${hh(S.t)}</h5><div class="v">${fmtB(P.L0.val)}<span>mt</span></div><div class="qf-dt">${I("cal")}${dLbl(S.day)} ${yr}</div></div><div class="qf-sc"><div class="qf-lg">${C.ser.map((s) => `<span><i style="background:${s.c}"></i>${s.n}</span>`).join("")}</div></div></div></div>`;
+            body =
+              card(
+                "Perbandingan Produksi",
+                gr,
+                `<span class="hint2">Kumulatif ditambang per jam (mt)</span>`,
+              ) +
+              card(
+                "Rincian Perbandingan",
+                tb(
+                  [
+                    "Pembanding",
+                    "Ditambang (jam yang sama)",
+                    "Selisih hari ini",
+                  ],
+                  rows,
+                ),
+              );
           }
         } else {
           const info = [
@@ -14485,8 +14503,8 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
                 break;
               }
               const ids = blocks()
-                  .filter((b) => b.act && b.flag !== "restr")
-                  .map((b) => b.id);
+                .filter((b) => b.act && b.flag !== "restr")
+                .map((b) => b.id);
               if (!ids.length) break;
               const n = ids[(ids.indexOf(u.blk) + 1) % ids.length];
               S.assign[d.id] = n;
@@ -14548,7 +14566,10 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
             openModal("report", "Laporan Shift Operasional", reportHTML());
             break;
           case "csv": {
-            const rows = ["Seksi,Area,Tanggal,Item,Metrik,Nilai,Satuan", ...csvFor(S.area, S.day)];
+            const rows = [
+              "Seksi,Area,Tanggal,Item,Metrik,Nilai,Satuan",
+              ...csvFor(S.area, S.day),
+            ];
             const l = document.createElement("a");
             l.href = URL.createObjectURL(
               new Blob(["\ufeff" + rows.join("\n")], { type: "text/csv" }),
@@ -15007,7 +15028,9 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
       const TOKEN_KEY = "ptfi_auth_token_v1";
 
       function apiBase() {
-        return (window.PTFI_API_CONFIG && window.PTFI_API_CONFIG.endpoint) || "";
+        return (
+          (window.PTFI_API_CONFIG && window.PTFI_API_CONFIG.endpoint) || ""
+        );
       }
       async function apiFetch(path, opt = {}) {
         const token = (() => {
@@ -15029,7 +15052,9 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          const err = new Error(data.error || "Permintaan gagal (" + res.status + ")");
+          const err = new Error(
+            data.error || "Permintaan gagal (" + res.status + ")",
+          );
           err.status = res.status;
           throw err;
         }
@@ -15059,7 +15084,10 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
           renderAll();
           fit();
           window.dispatchEvent(new CustomEvent("ptfi:revealed"));
-          setTimeout(() => document.documentElement.classList.add("pt-settled"), 900);
+          setTimeout(
+            () => document.documentElement.classList.add("pt-settled"),
+            900,
+          );
         };
         safetyTimer = setTimeout(() => window.__ptRevealReady?.(), 140);
       }
@@ -15104,13 +15132,17 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
         fit();
         window.__ready = 1;
         if (!isRestore) {
-          setTimeout(() => document.documentElement.classList.add("pt-settled"), 950);
+          setTimeout(
+            () => document.documentElement.classList.add("pt-settled"),
+            950,
+          );
         }
         setTimeout(() => $("side").classList.remove("nt"), 150);
         if (INTRO && !isRestore) setTimeout(playIntro, 500);
         if (!isRestore)
           toast(`Selamat datang, ${account.name} (${account.role})`);
-        if (typeof window.ptfiOnEnter === "function") window.ptfiOnEnter(account, isRestore);
+        if (typeof window.ptfiOnEnter === "function")
+          window.ptfiOnEnter(account, isRestore);
       }
 
       function logoutDashboard() {
@@ -15448,7 +15480,11 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
 
       /* ---------- Kontrol: Rentang Data + Filters ---------- */
       function qxCtl(isP) {
-        const winStart = clamp(TODAY - S.day > 6 ? S.day - 3 : TODAY - 6, TODAY - 29, TODAY - 6);
+        const winStart = clamp(
+          TODAY - S.day > 6 ? S.day - 3 : TODAY - 6,
+          TODAY - 29,
+          TODAY - 6,
+        );
         const days = Array.from({ length: 7 }, (_, i) => winStart + i),
           allDays = Array.from({ length: 30 }, (_, i) => TODAY - i),
           yr = new Date(S.day * 864e5).getUTCFullYear(),
@@ -15469,7 +15505,9 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
             (d) =>
               `<button class="${d === S.day ? "on" : ""}" data-a="rday" data-v="${d}" role="tab" aria-selected="${d === S.day}" title="${dLbl(d)} ${yr}"><small>${QX_WD[new Date(d * 864e5).getUTCDay()]}</small><b>${dInfo(d).d}</b>${d === TODAY ? "<i></i>" : ""}</button>`,
           )
-          .join("")}</div><select id="qfday30" class="qx-shsel" aria-label="Pilih riwayat 30 hari">${allDays.map((d) => `<option value="${d}" ${d === S.day ? "selected" : ""}>${dLbl(d)}${d === TODAY ? " (Aktif)" : ""}</option>`).join("")}</select><button class="qx-shbtn" data-a="rshift">${S.shift === "day" ? "Shift Siang" : "Shift Malam"}</button></div>${
+          .join(
+            "",
+          )}</div><select id="qfday30" class="qx-shsel" aria-label="Pilih riwayat 30 hari">${allDays.map((d) => `<option value="${d}" ${d === S.day ? "selected" : ""}>${dLbl(d)}${d === TODAY ? " (Aktif)" : ""}</option>`).join("")}</select><button class="qx-shbtn" data-a="rshift">${S.shift === "day" ? "Shift Siang" : "Shift Malam"}</button></div>${
           isP
             ? `<div class="qx-fl">${fltHTML()}${chips
                 .map(
@@ -15545,7 +15583,8 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
           if (!el) return;
           const a = el.dataset.a,
             d = el.dataset;
-          if (!["rday", "rclr", "fxz", "fxrun", "fxgo", "rshift"].includes(a)) return;
+          if (!["rday", "rclr", "fxz", "fxrun", "fxgo", "rshift"].includes(a))
+            return;
           e.stopPropagation();
           if (a === "rshift") {
             S.shift = S.shift === "day" ? "night" : "day";
@@ -15744,7 +15783,11 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
         if (JSON.stringify(m) !== JSON.stringify(HG)) {
           HG = m;
           if ($("togglePass")) updatePassIcon();
-          if (window.__ready && CURRENT_USER && !document.documentElement.classList.contains("pt-booting")) {
+          if (
+            window.__ready &&
+            CURRENT_USER &&
+            !document.documentElement.classList.contains("pt-booting")
+          ) {
             lockMapIntroOnce();
             renderAll();
           }
@@ -16274,7 +16317,8 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
           }
           S.level = clamp(+p.get("l") || 0, 0, 3);
           S.day = TODAY - clamp(+p.get("d") || 0, 0, 29);
-          if (p.get("sh") === "day" || p.get("sh") === "night") S.shift = p.get("sh");
+          if (p.get("sh") === "day" || p.get("sh") === "night")
+            S.shift = p.get("sh");
           const t = p.get("t");
           if (t && t !== "live") {
             S.t = clamp(+t, 6, 18);
@@ -17289,7 +17333,11 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
         window.addEventListener("ptfi:revealed", play);
 
         /* jika sesi sudah dipulihkan sebelum skrip ini dimuat */
-        if (CURRENT_USER && !document.documentElement.classList.contains("pt-booting")) play();
+        if (
+          CURRENT_USER &&
+          !document.documentElement.classList.contains("pt-booting")
+        )
+          play();
       })();
     </script>
     <script>
