@@ -1,0 +1,2706 @@
+/* ===== PTFI Mine Operations Dashboard — Deep Domain Modules, SSE, Security & ROC ===== */
+(function () {
+  "use strict";
+
+  const TOKEN_KEY = "ptfi_auth_token_v1";
+  const IDLE_MIN_KEY = "ptfi_idle_min_v1";
+  const QUEUE_KEY = "ptfi_offline_queue_v1";
+  const SOUND_KEY = "ptfi_siren_on_v1";
+
+  /* Ensure legacy dark mode state is always cleared (Light UI only) */
+  document.documentElement.classList.remove("dark");
+  try {
+    localStorage.removeItem("ptfi_theme_v1");
+  } catch {}
+
+  const E = (s) =>
+    String(s ?? "").replace(
+      /[&<>"]/g,
+      (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
+    );
+
+  const LS = (k, d) => {
+    try {
+      return JSON.parse(localStorage.getItem(k)) ?? d;
+    } catch {
+      return d;
+    }
+  };
+  const SV = (k, v) => {
+    try {
+      localStorage.setItem(k, JSON.stringify(v));
+    } catch {}
+  };
+
+  /* ---------- Extra SVG icons ---------- */
+  Object.assign(PS, {
+    chat: '<path d="M4 5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H8l-5 3V7a2 2 0 0 1 2-2z"/>',
+    radio:
+      '<circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19.1 4.9a10 10 0 0 1 0 14.2M4.9 19.1a10 10 0 0 1 0-14.2"/>',
+    send: '<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/>',
+    copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+    wrench:
+      '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4l-6 6a1.5 1.5 0 0 0 2.1 2.1l6-6a4 4 0 0 0 5.4-5.4l-2.3 2.3-2.1-2.1z"/>',
+    vol: '<path d="M11 5L6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>',
+    volx: '<path d="M11 5L6 9H2v6h4l5 4z"/><path d="M22 9l-6 6M16 9l6 6"/>',
+    users:
+      '<circle cx="9" cy="8" r="3.5"/><path d="M2 19c1-3 3.5-4.5 7-4.5s6 1.5 7 4.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5c2.5.4 4.5 1.8 5.5 4.5"/>',
+  });
+
+  /* ---------- Global Domain Store ---------- */
+  window.PTFI_DOMAIN = window.PTFI_DOMAIN || {
+    personnel: [],
+    workOrders: [],
+    blasts: [],
+    incidents: [],
+    broadcasts: [],
+    cctvFeeds: [],
+    unreadBroadcasts: 0,
+    sseConnected: false,
+    lastSyncTs: 0,
+  };
+  let sseSource = null;
+  let pollTimer = null;
+  let camAnimTimer = null;
+  let camAreaFilter = "ALL";
+  let personnelFilter = { blk: "ALL", st: "ALL", q: "" };
+  let rocFilter = { prio: "ALL", area: "ALL" };
+  let rocDraft = { area: "ALL", prio: "info", msg: "" };
+  let umState = { q: "", st: "ALL", create: false, view: "cards", users: [] };
+  let sirenEnabled = LS(SOUND_KEY, false);
+  let audioCtx = null;
+  let lastCritAlarmSet = new Set();
+
+  /* ---------- Service Worker Registration (PWA / Offline) ---------- */
+  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
+
+  /* ---------- Web Audio Siren for Critical Alarms ---------- */
+  function playCritChime() {
+    if (!sirenEnabled) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const now = audioCtx.currentTime;
+      [880, 660, 880].forEach((freq, idx) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, now + idx * 0.16);
+        gain.gain.setValueAtTime(0.08, now + idx * 0.16);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.16 + 0.14);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now + idx * 0.16);
+        osc.stop(now + idx * 0.16 + 0.15);
+      });
+    } catch {}
+  }
+
+  /* ---------- Offline Queue + API Sync Helpers ---------- */
+  async function sendOpAction(payload) {
+    try {
+      const res = await window.ptfiApiFetch("/api/ops/action", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      if (res && res.ops) applyServerOps(res.ops, res.audit);
+      return res;
+    } catch (err) {
+      if (!navigator.onLine || !err.status) {
+        const q = LS(QUEUE_KEY, []);
+        q.push({ payload, ts: Date.now() });
+        SV(QUEUE_KEY, q);
+        window.PTFI_DOMAIN.sseConnected = false;
+        toast("Offline: aksi disimpan dalam antrean sinkronisasi");
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async function flushOfflineQueue() {
+    const q = LS(QUEUE_KEY, []);
+    if (!q.length || !CURRENT_USER) return;
+    const rem = [];
+    for (const item of q) {
+      try {
+        await window.ptfiApiFetch("/api/ops/action", {
+          method: "POST",
+          body: JSON.stringify(item.payload),
+        });
+      } catch {
+        rem.push(item);
+      }
+    }
+    SV(QUEUE_KEY, rem);
+    if (!rem.length) {
+      toast("Antrean offline tersinkronisasi ke server");
+      bootstrapFromServer();
+    }
+  }
+  window.addEventListener("online", flushOfflineQueue);
+
+  function applyServerOps(ops, auditRows) {
+    if (!ops) return;
+    if (ops.flags) Object.assign(S.flags, ops.flags);
+    if (ops.assign) S.assign = ops.assign;
+    if (ops.unitSt) S.unitSt = ops.unitSt;
+    if (ops.locked) S.locked = ops.locked;
+    if (ops.routeAlt) S.routeAlt = ops.routeAlt;
+    if (ops.mute) S.mute = ops.mute;
+    if (ops.notes) S.notes = ops.notes;
+    if (ops.thresholds) SV("ptfi_thresholds_v1", ops.thresholds);
+    if (ops.alarms) SV("ptfi_alarms_v1", ops.alarms);
+    if (ops.handover) SV("ptfi_handover_v1", ops.handover);
+    if (ops.approval) SV("ptfi_approval_v1", ops.approval);
+    if (ops.sched) SV("ptfi_sched_v1", ops.sched);
+    if (Array.isArray(auditRows)) SV("ptfi_audit_v1", auditRows);
+    saveOpsState();
+  }
+
+  function applyBootstrap(data) {
+    if (!data) return;
+    if (Array.isArray(data.officers)) {
+      USERS = data.officers.map((o) => ({ name: o.name, role: o.role }));
+    }
+    if (Array.isArray(data.shifts)) {
+      const map = {};
+      data.shifts.forEach((s) => {
+        map[s.shiftKey] = s;
+      });
+      window.SHIFT_SNAPSHOTS = map;
+    }
+    if (data.telemetry) {
+      window.__LIVE_TELEMETRY = data.telemetry;
+    }
+    if (data.ops) applyServerOps(data.ops, data.audit);
+    window.PTFI_DOMAIN.personnel = data.personnel || [];
+    window.PTFI_DOMAIN.workOrders = data.workOrders || [];
+    window.PTFI_DOMAIN.blasts = data.blasts || [];
+    window.PTFI_DOMAIN.incidents = data.incidents || [];
+    window.PTFI_DOMAIN.broadcasts = data.broadcasts || [];
+    window.PTFI_DOMAIN.lastSyncTs = Date.now();
+  }
+
+  let lastDomainKey = "";
+  let bootstrapReadyCalled = false;
+
+  async function bootstrapFromServer() {
+    if (!CURRENT_USER) return;
+    try {
+      const data = await window.ptfiApiFetch("/api/ops/bootstrap");
+      applyBootstrap(data);
+      const feeds = await window
+        .ptfiApiFetch("/api/cctv/feeds")
+        .catch(() => ({ feeds: [] }));
+      window.PTFI_DOMAIN.cctvFeeds = feeds.feeds || [];
+      if (!document.documentElement.classList.contains("pt-booting")) {
+        safeRenderAll();
+      }
+    } catch {
+      window.PTFI_DOMAIN.sseConnected = false;
+    } finally {
+      if (!bootstrapReadyCalled) {
+        bootstrapReadyCalled = true;
+        window.__ptRevealReady?.();
+      }
+    }
+  }
+
+  function safeRenderAll() {
+    if (!CURRENT_USER || S.pd) return;
+    const active = document.activeElement;
+    const isTyping =
+      active &&
+      /INPUT|TEXTAREA|SELECT/.test(active.tagName) &&
+      active.closest("#modalroot, #rp");
+    if (isTyping) {
+      renderTop();
+      dayPill();
+      renderLeft();
+      renderMap();
+      return;
+    }
+    renderAll();
+  }
+
+  function connectSSE() {
+    disconnectSSE();
+    if (!CURRENT_USER || typeof EventSource === "undefined") return;
+    const ep =
+      (window.PTFI_API_CONFIG && window.PTFI_API_CONFIG.endpoint) || "";
+    const url = ep.replace(/\/$/, "") + "/api/telemetry/stream";
+    try {
+      sseSource = new EventSource(url, { withCredentials: true });
+      sseSource.onopen = () => {
+        window.PTFI_DOMAIN.sseConnected = true;
+        renderTop();
+      };
+      sseSource.addEventListener("telemetry_tick", (ev) => {
+        window.PTFI_DOMAIN.sseConnected = true;
+        window.PTFI_DOMAIN.lastSyncTs = Date.now();
+        try {
+          window.__LIVE_TELEMETRY = JSON.parse(ev.data);
+          checkAudioAlarms();
+          safeRenderAll();
+        } catch {}
+      });
+      sseSource.addEventListener("state_update", (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          applyServerOps(msg.ops, msg.audit);
+          safeRenderAll();
+        } catch {}
+      });
+      sseSource.addEventListener("personnel_update", (ev) => {
+        try {
+          window.PTFI_DOMAIN.personnel = JSON.parse(ev.data).personnel || [];
+          safeRenderAll();
+        } catch {}
+      });
+      sseSource.addEventListener("work_orders_update", (ev) => {
+        try {
+          const d = JSON.parse(ev.data);
+          window.PTFI_DOMAIN.workOrders = d.workOrders || [];
+          if (d.ops) applyServerOps(d.ops);
+          safeRenderAll();
+        } catch {}
+      });
+      sseSource.addEventListener("blasts_update", (ev) => {
+        try {
+          window.PTFI_DOMAIN.blasts = JSON.parse(ev.data).blasts || [];
+          safeRenderAll();
+        } catch {}
+      });
+      sseSource.addEventListener("incidents_update", (ev) => {
+        try {
+          const d = JSON.parse(ev.data);
+          window.PTFI_DOMAIN.incidents = d.incidents || [];
+          if (d.notes) S.notes = d.notes;
+          safeRenderAll();
+        } catch {}
+      });
+      sseSource.addEventListener("broadcast_update", (ev) => {
+        try {
+          const d = JSON.parse(ev.data);
+          window.PTFI_DOMAIN.broadcasts = d.broadcasts || [];
+          window.PTFI_DOMAIN.unreadBroadcasts += 1;
+          const topMsg = d.broadcasts && d.broadcasts[0];
+          if (topMsg && topMsg.sender !== CURRENT_USER?.name) {
+            toast(`Siaran ${topMsg.sender}: ${topMsg.message.slice(0, 60)}`);
+          }
+          renderTop();
+        } catch {}
+      });
+      sseSource.onerror = () => {
+        window.PTFI_DOMAIN.sseConnected = false;
+        renderTop();
+      };
+    } catch {
+      window.PTFI_DOMAIN.sseConnected = false;
+    }
+
+    pollTimer = setInterval(() => {
+      if (!CURRENT_USER || document.hidden || window.PTFI_DOMAIN.sseConnected)
+        return;
+      bootstrapFromServer();
+    }, 8000);
+  }
+
+  function disconnectSSE() {
+    if (sseSource) {
+      sseSource.close();
+      sseSource = null;
+    }
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    window.PTFI_DOMAIN.sseConnected = false;
+  }
+
+  function checkAudioAlarms() {
+    if (typeof window.__ptUnacked !== "function") return;
+    const th = LS("ptfi_thresholds_v1", { airC: 0.9, gasC: 3 });
+    const live = window.__LIVE_TELEMETRY?.areaLive || {};
+    const curCrit = new Set();
+    Object.entries(live).forEach(([k, v]) => {
+      (v.safetyMetrics || []).forEach((m, idx) => {
+        if (m.airflow / m.req < th.airC || m.gas >= th.gasC) {
+          curCrit.add(`${k}:${idx}`);
+        }
+      });
+    });
+    for (const id of curCrit) {
+      if (!lastCritAlarmSet.has(id)) {
+        playCritChime();
+        break;
+      }
+    }
+    lastCritAlarmSet = curCrit;
+  }
+
+  window.ptfiOnEnter = function () {
+    bootstrapReadyCalled = false;
+    lastDomainKey = "";
+    bootstrapFromServer();
+    connectSSE();
+    resetIdleTimer();
+  };
+  window.ptfiOnLogout = function () {
+    bootstrapReadyCalled = false;
+    lastDomainKey = "";
+    disconnectSSE();
+    hideLockOverlay();
+    closeUserMgmt();
+  };
+
+  /* ---------- Server-Verified WebAuthn (Face ID / Biometrik) ---------- */
+  const SUP = !!window.PublicKeyCredential && window.isSecureContext;
+  const isApple = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
+  const BIO_LABEL = isApple ? "Face ID" : "Biometrik";
+  const FACE_SVG =
+    '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16v-4a6 6 0 0 1 6-6h4M32 6h4a6 6 0 0 1 6 6v4M42 32v4a6 6 0 0 1-6 6h-4M16 42h-4a6 6 0 0 1-6-6v-4"/><path d="M17 19v3M31 19v3M24 19v8c0 1-1 2-2 2M17 33c4 4 10 4 14 0"/></svg>';
+
+  const b64uToBuf = (b64u) => {
+    const s = String(b64u).replace(/-/g, "+").replace(/_/g, "/");
+    const pad = s.length % 4 ? "=".repeat(4 - (s.length % 4)) : "";
+    return Uint8Array.from(atob(s + pad), (c) => c.charCodeAt(0));
+  };
+  const bufToB64u = (buf) =>
+    btoa(String.fromCharCode(...new Uint8Array(buf)))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/g, "");
+
+  (function mountWebAuthnUI() {
+    const form = document.getElementById("loginForm");
+    if (!form) return;
+    form.insertAdjacentHTML(
+      "afterend",
+      `<div class="fid-or">atau</div>
+       <button type="button" class="fid-btn" id="fidBtn">${FACE_SVG}<span>Masuk dengan ${BIO_LABEL}</span></button>
+       <div class="fid-hint" id="fidHint"></div>`,
+    );
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<div class="fid-ov" id="fidOv" role="status" aria-live="polite"><div class="fid-card"><div class="fid-ic">${FACE_SVG}</div><b id="fidT"></b><small id="fidS"></small></div></div>`,
+    );
+
+    const ov = (st, t, s) => {
+      const o = $("fidOv");
+      o.className = "fid-ov show " + st;
+      $("fidT").textContent = t;
+      $("fidS").textContent = s || "";
+    };
+    const ovHide = () => $("fidOv").classList.remove("show");
+
+    (async () => {
+      let ok = false;
+      try {
+        ok =
+          SUP &&
+          (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+      } catch {}
+      if (!ok) {
+        $("fidBtn").disabled = true;
+        $("fidHint").textContent = !window.isSecureContext
+          ? "Butuh HTTPS/localhost untuk " + BIO_LABEL
+          : BIO_LABEL + " tidak tersedia di perangkat ini";
+      }
+    })();
+
+    async function serverBioLogin(onUnlockedUser) {
+      $("loginErr")?.classList.remove("show");
+      ov("scan", "Memindai…", "Meminta tantangan kriptografis server");
+      try {
+        const uVal =
+          ($("loginUser") && $("loginUser").value.trim()) ||
+          CURRENT_USER?.user ||
+          "";
+        const opts = await window.ptfiApiFetch(
+          "/api/auth/webauthn/login-options",
+          {
+            method: "POST",
+            body: JSON.stringify({ username: uVal }),
+          },
+        );
+        ov("scan", "Memindai…", "Verifikasi " + BIO_LABEL);
+        const cred = await navigator.credentials.get({
+          publicKey: {
+            challenge: b64uToBuf(opts.challenge),
+            rpId: opts.rpId,
+            timeout: 60000,
+            userVerification: "required",
+            allowCredentials: (opts.allowCredentials || []).map((id) => ({
+              type: "public-key",
+              id: b64uToBuf(id),
+              transports: ["internal"],
+            })),
+          },
+        });
+        const verified = await window.ptfiApiFetch(
+          "/api/auth/webauthn/login-verify",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              challengeId: opts.challengeId,
+              credentialId: bufToB64u(cred.rawId),
+              authenticatorData: bufToB64u(cred.response.authenticatorData),
+              clientDataJSON: bufToB64u(cred.response.clientDataJSON),
+              signature: bufToB64u(cred.response.signature),
+            }),
+          },
+        );
+        if (verified.token) {
+          try {
+            localStorage.setItem(TOKEN_KEY, verified.token);
+          } catch {}
+        }
+        ov("ok", "Terverifikasi", verified.user.name);
+        setTimeout(() => {
+          ovHide();
+          if (onUnlockedUser) onUnlockedUser(verified.user);
+          else enterDashboard(verified.user, false);
+        }, 700);
+      } catch (err) {
+        ov("fail", "Gagal", err.message || "Verifikasi biometrik gagal");
+        setTimeout(ovHide, 1300);
+      }
+    }
+
+    $("fidBtn").addEventListener("click", () => serverBioLogin());
+    window.__ptfiBioLogin = serverBioLogin;
+  })();
+
+  async function registerServerPasskey() {
+    if (!SUP || !CURRENT_USER) {
+      toast(BIO_LABEL + " memerlukan HTTPS / localhost");
+      return;
+    }
+    try {
+      const opts = await window.ptfiApiFetch(
+        "/api/auth/webauthn/register-options",
+        {
+          method: "POST",
+          body: "{}",
+        },
+      );
+      const cred = await navigator.credentials.create({
+        publicKey: {
+          challenge: b64uToBuf(opts.challenge),
+          rp: opts.rp,
+          user: {
+            id: b64uToBuf(opts.user.id),
+            name: opts.user.name,
+            displayName: opts.user.displayName,
+          },
+          pubKeyCredParams: [
+            { type: "public-key", alg: -7 },
+            { type: "public-key", alg: -257 },
+          ],
+          excludeCredentials: (opts.excludeCredentials || []).map((id) => ({
+            type: "public-key",
+            id: b64uToBuf(id),
+          })),
+          authenticatorSelection: {
+            authenticatorAttachment: "platform",
+            userVerification: "required",
+            residentKey: "preferred",
+          },
+          timeout: 60000,
+          attestation: "none",
+        },
+      });
+      await window.ptfiApiFetch("/api/auth/webauthn/register-verify", {
+        method: "POST",
+        body: JSON.stringify({
+          challengeId: opts.challengeId,
+          attestationObject: bufToB64u(cred.response.attestationObject),
+          clientDataJSON: bufToB64u(cred.response.clientDataJSON),
+          deviceLabel: navigator.platform || BIO_LABEL,
+        }),
+      });
+      toast(BIO_LABEL + " terdaftar dan terverifikasi di server");
+      if (S.modal && /sys/.test(S.modal.k)) {
+        S.modal = null;
+        act("sys", {});
+      }
+    } catch (err) {
+      toast(err.message || "Pendaftaran biometrik dibatalkan");
+    }
+  }
+
+  /* ---------- Idle Auto-Lock Screen ---------- */
+  let idleTimer = null;
+  let isScreenLocked = false;
+  (function mountLockOverlay() {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<div class="pt-lock-ov" id="idleLockOv" role="dialog" aria-modal="true" aria-label="Terminal Terkunci">
+        <div class="pt-lock-card">
+          <div class="ava-lg" id="lockAva">PT</div>
+          <h3 id="lockName">Terminal Terkunci</h3>
+          <p id="lockRole">Masukkan kata sandi untuk membuka sesi kontrol</p>
+          <form id="lockForm">
+            <input type="password" id="lockPass" placeholder="Kata sandi akun aktif" required autocomplete="current-password" />
+            <div id="lockErr" style="color:var(--red2);font-size:12.5px;min-height:18px;margin-bottom:6px"></div>
+            <button type="submit" class="btn" style="width:100%">Buka Kunci Terminal</button>
+          </form>
+          <div class="pt-lock-acts">
+            <button type="button" class="btn l" id="lockBioBtn">${BIO_LABEL}</button>
+            <button type="button" class="btn l" id="lockLogoutBtn">Keluar Akun</button>
+          </div>
+        </div>
+      </div>`,
+    );
+    $("lockForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await window.ptfiApiFetch("/api/auth/unlock", {
+          method: "POST",
+          body: JSON.stringify({ password: $("lockPass").value }),
+        });
+        hideLockOverlay();
+        toast("Sesi kontrol dibuka kembali");
+      } catch (err) {
+        $("lockErr").textContent = err.message || "Kata sandi salah";
+      }
+    });
+    $("lockBioBtn").addEventListener("click", () => {
+      if (window.__ptfiBioLogin) {
+        window.__ptfiBioLogin(() => {
+          hideLockOverlay();
+          toast("Sesi dibuka dengan " + BIO_LABEL);
+        });
+      }
+    });
+    $("lockLogoutBtn").addEventListener("click", () => {
+      hideLockOverlay();
+      logoutDashboard();
+    });
+  })();
+
+  function showLockOverlay() {
+    if (!CURRENT_USER) return;
+    isScreenLocked = true;
+    $("lockAva").textContent = CURRENT_USER.initials || "PT";
+    $("lockName").textContent = `${CURRENT_USER.name} · Terminal Terkunci`;
+    $("lockRole").textContent = `${CURRENT_USER.role} · Auto-lock keamanan ROC`;
+    $("lockPass").value = "";
+    $("lockErr").textContent = "";
+    $("idleLockOv").classList.add("show");
+    setTimeout(() => $("lockPass")?.focus(), 60);
+  }
+  function hideLockOverlay() {
+    isScreenLocked = false;
+    $("idleLockOv")?.classList.remove("show");
+    resetIdleTimer();
+  }
+  function resetIdleTimer() {
+    clearTimeout(idleTimer);
+    if (!CURRENT_USER || isScreenLocked) return;
+    const mins = Math.max(1, Number(LS(IDLE_MIN_KEY, 15)));
+    idleTimer = setTimeout(showLockOverlay, mins * 60 * 1000);
+  }
+  ["pointerdown", "keydown", "touchstart"].forEach((ev) =>
+    document.addEventListener(ev, resetIdleTimer, { passive: true }),
+  );
+
+  /* ---------- Streamlined Header Controls (SSE Pill, ROC Broadcast, Overflow Menu) ---------- */
+  const _patchKeepHr = patch;
+  patch = function (el, html) {
+    if (el && el.id === "hr") {
+      const bc =
+        el.querySelector('.acts [data-a="broadcast"]')?.outerHTML || "";
+      if (bc) {
+        html = html.replace(
+          /(<div class="acts">[\s\S]*?)(<\/div>)/,
+          "$1" + bc + "$2",
+        );
+      }
+      const pill = el.querySelector(".pt-live-pill");
+      if (pill) html = pill.outerHTML + html;
+    }
+    return _patchKeepHr(el, html);
+  };
+
+  const _fleetBypass = fleet;
+  fleet = function () {
+    return _fleetBypass().map((u) => {
+      if (S.routeAlt && S.routeAlt[u.id] === "bypass") {
+        // Undo 1.08 from Patch v3 if applied, apply +4% bypass
+        const baseCy = Math.round((u.cy / 1.08) * 1.04);
+        return { ...u, cy: baseCy };
+      }
+      return u;
+    });
+  };
+
+  const _renderLeftMP = renderLeft;
+  renderLeft = function () {
+    _renderLeftMP();
+    if (S.page !== "production") return;
+    $("left")
+      ?.querySelectorAll(".cd[data-v='2'], .cd[data-v='3']")
+      .forEach((cd) => {
+        const ic = cd.querySelector(".cfoot .ic");
+        if (ic && !ic.querySelector('[data-a="millport"]')) {
+          ic.insertAdjacentHTML(
+            "afterbegin",
+            `<button data-a="millport" title="Detail Mill / Portsite" aria-label="Detail Mill / Portsite">${I("ext")}</button>`,
+          );
+        }
+      });
+  };
+
+  const _rt = renderTop;
+  renderTop = function () {
+    _rt();
+    const hr = $("hr");
+    if (!hr) return;
+    const acts = hr.querySelector(".acts");
+    const online = window.PTFI_DOMAIN.sseConnected;
+    const queued = LS(QUEUE_KEY, []).length;
+    const unreadB = window.PTFI_DOMAIN.unreadBroadcasts || 0;
+
+    if (acts && !acts.querySelector('[data-a="broadcast"]')) {
+      const alBtn = acts.querySelector('[data-a="alarms"]');
+      const bcHtml = `<button data-a="broadcast" title="Siaran Ruang Kendali (ROC)" aria-label="Siaran Ruang Kendali">${I("radio")}<span class="t">ROC</span>${unreadB ? `<b>${unreadB}</b>` : ""}</button>`;
+      if (alBtn) alBtn.insertAdjacentHTML("beforebegin", bcHtml);
+      else acts.insertAdjacentHTML("beforeend", bcHtml);
+    } else if (acts) {
+      const bb = acts.querySelector('[data-a="broadcast"]');
+      if (bb) {
+        const want = `${I("radio")}<span class="t">ROC</span>${unreadB ? `<b>${unreadB}</b>` : ""}`;
+        if (bb.innerHTML !== want) bb.innerHTML = want;
+      }
+    }
+
+    let pill = hr.querySelector(".pt-live-pill");
+    const pillHtml = `<i></i><span class="pt-live-txt">${online ? "LIVE · SSE" : queued ? `OFFLINE (${queued})` : "POLLING"}</span>`;
+    if (!pill) {
+      hr.insertAdjacentHTML(
+        "afterbegin",
+        `<span class="pt-live-pill ${online ? "" : "off"}" title="Status telemetri backend">${pillHtml}</span>`,
+      );
+    } else {
+      pill.className = `pt-live-pill ${online ? "" : "off"}`;
+      if (pill.innerHTML !== pillHtml) pill.innerHTML = pillHtml;
+    }
+
+    const moreDd = hr.querySelector(".pt-hrmore-dd");
+    if (moreDd) {
+      const moreBtn = moreDd.querySelector(".pt-more-btn");
+      if (moreBtn) moreBtn.classList.toggle("on", S.menu === "hrmore");
+      const curPop = moreDd.querySelector(".pop");
+      if (S.menu === "hrmore") {
+        const openWo = (window.PTFI_DOMAIN.workOrders || []).filter(
+          (w) => w.status !== "completed",
+        ).length;
+        const popHtml = `<div class="pop r pt-hrmore-pop">
+          <h6>Operasional &amp; Keselamatan</h6>
+          <button data-a="wo"><span class="pt-mi-l">${I("wrench")}Work Orders (CMMS)</span>${openWo ? `<span class="pt-mi-tag">${openWo}</span>` : ""}</button>
+          <button data-a="newinc"><span class="pt-mi-l">${I("alert")}Lapor Insiden / TARP</span></button>
+          <button data-a="newblast"><span class="pt-mi-l">${I("drill")}Jadwalkan Peledakan</span></button>
+          <button data-a="sound"><span class="pt-mi-l">${I(sirenEnabled ? "vol" : "volx")}Sirene Alarm Kritis</span><span class="pt-mi-tag ${sirenEnabled ? "on" : ""}">${sirenEnabled ? "AKTIF" : "BISU"}</span></button>
+          <div class="pt-mi-div"></div>
+          <h6>Laporan &amp; Terminal</h6>
+          <button data-a="report"><span class="pt-mi-l">${I("doc")}Laporan Shift</span></button>
+          <button data-a="share"><span class="pt-mi-l">${I("share")}Bagikan Ringkasan</span></button>
+          <button data-a="print"><span class="pt-mi-l">${I("print")}Cetak Laporan</span></button>
+          <button data-a="audit"><span class="pt-mi-l">${I("log")}Audit Log Aktivitas</span></button>
+          <button data-a="search"><span class="pt-mi-l">${I("search")}Pencarian Cepat</span><span class="pt-mi-tag">⌘K</span></button>
+          <button data-a="lockscreen"><span class="pt-mi-l">${I("lock")}Kunci Terminal</span></button>
+        </div>`;
+        if (curPop) curPop.outerHTML = popHtml;
+        else moreDd.insertAdjacentHTML("beforeend", popHtml);
+      } else if (curPop) {
+        curPop.remove();
+      }
+    }
+  };
+
+  /* ---------- System Modal Override (Real Latency, Clean Profile Actions & Security Grid) ---------- */
+  const _sysBase = sysHTML;
+  sysHTML = function () {
+    let html = _sysBase();
+    const health = window.__LIVE_TELEMETRY?.integrationHealth;
+    if (Array.isArray(health) && health.length) {
+      const grad = (ms) =>
+        ms < 150
+          ? ["#f7e03a", "#f7b32b"]
+          : ms < 250
+            ? ["#f9b52c", "#f2762a"]
+            : ["#f58a2a", "#e5484d"];
+      const realCards = health
+        .map((s, i) => {
+          const g = grad(s.ms);
+          const pct = clamp((s.ms / 400) * 100, 8, 100);
+          return `<div class="sx-card sx-fac" style="--d:${i + 4}">
+            <div class="sx-row"><span class="sx-ic">${I(s.ic)}</span><div class="sx-tt"><div><b>${E(s.n)}</b><span class="sx-tag">${E(s.tag)}</span></div><div class="sx-loc">${I("pin")}${E(s.loc)}</div></div></div>
+            <div class="sx-dash"></div>
+            <div class="sx-3"><div><small>Latensi Real-Time</small><b>${s.ms} ms</b></div><div><small>Cakupan</small><b>${E(s.cov)}</b></div><div class="r"><small>Status</small><b>${window.PTFI_DOMAIN.sseConnected ? "SSE Live" : E(s.status)}</b></div></div>
+            <div class="sx-seg"><i style="width:${pct}%;--a:${g[0]};--b:${g[1]}"></i></div></div>`;
+        })
+        .join("");
+      html = html.replace(
+        /<div class="sx-list">[\s\S]*?<\/div>\s*<div style="height:22px"><\/div>/,
+        `<div class="sx-list">${realCards}</div><div style="height:22px"></div>`,
+      );
+    }
+
+    const isDir = CURRENT_USER && CURRENT_USER.user === "mine.director";
+    const curIdle = Number(LS(IDLE_MIN_KEY, 15));
+
+    const cleanActs3 = `<div class="acts3">
+      <button class="btn l" data-a="chgpass">${I("lock")}Ganti Sandi</button>
+      <button class="btn l" data-a="resetdb">${I("undo")}Reset Status</button>
+      <button class="btn danger" data-a="logout">${I("logout")}Keluar Sesi</button>
+    </div>`;
+    html = html.replace(/<div class="acts3">[\s\S]*?<\/div>/, cleanActs3);
+
+    const secSection = `<h5 class="sx-h">Kontrol Keamanan &amp; Administrasi</h5>
+      <div class="pt-sec-bar">
+        <span class="pt-sec-bar-l">${I("shield")}Auto-lock terminal saat idle</span>
+        <select id="idleMinSel">
+          <option value="5" ${curIdle === 5 ? "selected" : ""}>5 menit</option>
+          <option value="15" ${curIdle === 15 ? "selected" : ""}>15 menit</option>
+          <option value="30" ${curIdle === 30 ? "selected" : ""}>30 menit</option>
+        </select>
+      </div>
+      <div class="pt-sec-grid">
+        <button class="pt-sec-tile" data-a="regbio"><span class="sx-ic b">${I("scan")}</span><span><b>Daftar ${E(BIO_LABEL)}</b><small>Autentikasi WebAuthn server</small></span></button>
+        <button class="pt-sec-tile" data-a="lockscreen"><span class="sx-ic o">${I("lock")}</span><span><b>Kunci Terminal</b><small>Aktifkan layar kunci sesi</small></span></button>
+        <button class="pt-sec-tile" data-a="alarms"><span class="sx-ic">${I("alert")}</span><span><b>Pusat Alarm</b><small>Kelola &amp; akui peringatan</small></span></button>
+        <button class="pt-sec-tile" data-a="audit"><span class="sx-ic gr">${I("log")}</span><span><b>Audit Log</b><small>Rekam jejak operator</small></span></button>
+        ${isDir ? `<button class="pt-sec-tile" data-a="usermgmt"><span class="sx-ic p">${I("users")}</span><span><b>Manajemen User &amp; RBAC</b><small>Kelola akun operator &amp; hak akses area</small></span></button>` : ""}
+      </div>`;
+
+    return html.replace(
+      '<h5 class="sx-h">Matriks akses</h5>',
+      secSection + '<h5 class="sx-h">Matriks akses</h5>',
+    );
+  };
+
+  /* ---------- Adaptive Spatial Map (Ecology Zones + BGS Stope labels) ---------- */
+  const _renderMap = renderMap;
+  renderMap = function () {
+    if (S.page === "ecology" || S.lens === "eco") {
+      lockMapIntroOnce();
+      const a = A();
+      const em = areaLiveMetrics(S.area).ecologyMetrics || a.ecologyMetrics;
+      const avgPh = (em.reduce((s, x) => s + x.ph, 0) / em.length).toFixed(2);
+      const maxTss = Math.max(...em.map((x) => x.tss));
+      const totalHa = em[0].val + em[2].val + em[3].val;
+      patch(
+        $("mh"),
+        `<span class="pill">Ecology & Tailings · ${a.short}</span><div class="pills"><span class="pill">${I("drop")}Avg pH ${avgPh}</span><span class="pill">${I("layers")}Max TSS ${maxTss} mg/L</span><span class="pill">${I("leaf")}${totalHa} ha terkelola</span></div>`,
+      );
+      const coords = [
+        [1, 1],
+        [2, 1],
+        [1, 2],
+        [2, 2],
+      ];
+      const fr = $("frame");
+      if (fr) fr.classList.add("eco-frame");
+      let h = em
+        .map((m, idx) => {
+          const ok = m.ph >= 6.6 && m.tss <= 40;
+          const [c, r] = coords[idx];
+          const unit = idx === 1 ? "L/s" : "ha";
+          const pct = clamp(Math.round((m.val / m.cap) * 100), 0, 100);
+          return `<div class="blk act eco-blk ${S.level === idx ? "sel" : ""} ${!ok ? "wet" : ""}" data-a="level" data-v="${idx}" style="grid-column:${c};grid-row:${r};--d:${idx}">
+            <div class="bt"><span title="${E(ECO[idx])}">${E(ECO[idx])}</span><span class="fl ${ok ? "gy" : ""}">${ok ? "PATUH" : "PANTAU"}</span></div>
+            <div class="m">
+              <div><span>${I("drop")}pH ${m.ph.toFixed(1)} · TSS ${m.tss} mg/L</span></div>
+              <div><span>${I("leaf")}${m.val} / ${m.cap} ${unit} (${pct}%)</span></div>
+              <div class="eco-bar"><i style="width:${pct}%"></i></div>
+            </div></div>`;
+        })
+        .join("");
+      const mill = areaLiveMetrics(S.area).millMetrics || {};
+      const compliantN = em.filter((m) => m.ph >= 6.6 && m.tss <= 40).length;
+      h += `<div class="blk idle eco-wtp" style="grid-column:3;grid-row:1/3"><div class="bt"><span>WTP &amp; TAILINGS</span><span class="fl gy">ONLINE</span></div><div class="infra">
+        <div class="ir">${I("drop")}<span><small>Baku Mutu pH</small><b>6.6 – 8.5</b></span></div>
+        <div class="ir">${I("layers")}<span><small>Batas TSS</small><b>≤ 40 mg/L</b></span></div>
+        <div class="ir">${I("factory")}<span><small>Slurry Density</small><b>${mill.slurryDensityPct || 64.0}%</b></span></div>
+        <div class="ir">${I("leaf")}<span><small>Lime Dosing ARD</small><b>${em[1].ph < 6.7 ? "+12% Aktif" : "Nominal"}</b></span></div>
+      </div><div class="eco-wtp-foot"><span>Kepatuhan Zona</span><b>${compliantN}/${em.length} Patuh</b></div></div>`;
+      patch(fr, h);
+      return;
+    }
+    $("frame")?.classList.remove("eco-frame");
+    _renderMap();
+    if (S.area === "BGS") {
+      const pill = $("mh")?.querySelector(".pill");
+      if (pill && S.lens === "map")
+        pill.textContent = "Big Gossan · Open Stope Zone";
+    }
+  };
+
+  /* ---------- Adaptive Right Panel per Domain Page ---------- */
+  const _renderRight = renderRight;
+  renderRight = function () {
+    const viewKey = `${S.page}:${S.area}:${S.day}:${S.shift}`;
+    const shouldAnim = viewKey !== lastDomainKey;
+    if (shouldAnim && S.page !== "production") lastDomainKey = viewKey;
+    if (S.page === "production") {
+      lastDomainKey = viewKey;
+      _renderRight();
+      decorateProductionRight();
+      return;
+    }
+    if (S.page === "personnel") {
+      renderPersonnelRight(shouldAnim);
+      return;
+    }
+    if (S.page === "safety") {
+      renderSafetyRight(shouldAnim);
+      return;
+    }
+    if (S.page === "ecology") {
+      renderEcologyRight(shouldAnim);
+      return;
+    }
+    _renderRight();
+  };
+
+  function decorateProductionRight() {
+    const rp = $("rp");
+    if (!rp) return;
+    const wos = window.PTFI_DOMAIN.workOrders || [];
+    rp.querySelectorAll(".unit[data-k]").forEach((el) => {
+      const uid = el.dataset.k;
+      const locked = Boolean(S.locked[uid]);
+      const openWo = wos.find(
+        (w) => w.unit_id === uid && w.status !== "completed",
+      );
+      const titleEl = el.querySelector(".ur > div b");
+      if (titleEl && (locked || openWo)) {
+        const badges =
+          (locked ? ' <span class="dm-tag b">KUNCI</span>' : "") +
+          (openWo ? ` <span class="dm-tag y">${E(openWo.id)}</span>` : "");
+        if (!titleEl.querySelector(".dm-tag"))
+          titleEl.insertAdjacentHTML("beforeend", badges);
+      }
+      const ua = el.querySelector(".ua");
+      if (ua && !ua.querySelector('[data-a="wo"]')) {
+        ua.insertAdjacentHTML(
+          "beforeend",
+          `<button data-a="wo" data-id="${E(uid)}" aria-label="Work Order CMMS" title="Work Order CMMS">${I("wrench")}</button>`,
+        );
+      }
+    });
+
+    const lm = areaLiveMetrics(S.area);
+    const mill = lm.millMetrics;
+    const port = lm.portsiteMetrics;
+    if (mill && port) {
+      let mp = rp.querySelector("#ptMillPortBox");
+      const openWoN = wos.filter((w) => w.status !== "completed").length;
+      const html = `<div class="dm-card" id="ptMillPortBox" style="margin-top:12px">
+        <div class="dm-card-h"><span class="dm-card-hl"><span class="sx-ic b">${I("factory")}</span><b>Mill (Mile 74) &amp; Portsite</b></span><button class="dm-btn" data-a="millport">Detail ${I("chev")}</button></div>
+        <div class="dm-kpis">
+          <div class="dm-kpi"><div class="dm-kpi-top"><small>SAG Mill</small><span class="sx-ic gr">${I("factory")}</span></div><b>${fmt(mill.sagThroughputTph)} <em>tph</em></b><em>Cu Rec ${mill.cuRecoveryPct}% · Au ${mill.auRecoveryPct}%</em></div>
+          <div class="dm-kpi"><div class="dm-kpi-top"><small>Portsite</small><span class="sx-ic o">${I("cube")}</span></div><b>${fmt(port.stockpileDmt)} <em>dmt</em></b><em>${E(port.vesselName)} (${port.vesselProgressPct}%)</em></div>
+        </div>
+        <div class="dm-actions" style="margin-top:10px">
+          <button class="dm-btn" data-a="wo">${I("wrench")}Work Orders (${openWoN})</button>
+          <button class="dm-btn" data-a="newinc">${I("alert")}Lapor Insiden</button>
+        </div>
+      </div>`;
+      if (mp) mp.outerHTML = html;
+      else rp.insertAdjacentHTML("beforeend", html);
+    }
+  }
+
+  function dmRingSVG(pct, color, label) {
+    const r = 16;
+    const c = 2 * Math.PI * r;
+    const p = clamp(Number(pct) || 0, 0, 100);
+    const off = (c * (1 - p / 100)).toFixed(1);
+    return `<div class="dm-ring" style="width:40px;height:40px">
+      <svg width="40" height="40" viewBox="0 0 40 40" style="transform:rotate(-90deg)">
+        <circle cx="20" cy="20" r="${r}" fill="none" stroke="#ecefeb" stroke-width="3.5"/>
+        <circle cx="20" cy="20" r="${r}" fill="none" stroke="${color}" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off}"/>
+      </svg>
+      <span>${E(label)}</span>
+    </div>`;
+  }
+
+  function renderPersonnelRight(anim = false) {
+    const all = (window.PTFI_DOMAIN.personnel || []).filter(
+      (p) => p.area === S.area,
+    );
+    const blks = [...new Set(all.map((p) => p.block_id))].sort();
+    const list = all.filter((p) => {
+      if (S.sel.size && !S.sel.has(p.block_id)) return false;
+      if (personnelFilter.blk !== "ALL" && p.block_id !== personnelFilter.blk)
+        return false;
+      if (personnelFilter.st !== "ALL" && p.status !== personnelFilter.st)
+        return false;
+      if (
+        personnelFilter.q &&
+        !(p.name + p.emp_id + p.role + p.rfid_zone)
+          .toLowerCase()
+          .includes(personnelFilter.q.toLowerCase())
+      )
+        return false;
+      return true;
+    });
+    const fatigueCnt = all.filter(
+      (p) => p.fatigue_score >= 60 || p.status === "fatigue-alert",
+    ).length;
+    const onSite = all.filter((p) => p.status === "on-site").length;
+    const activePct = all.length ? Math.round((onSite / all.length) * 100) : 0;
+    const canEdit =
+      CURRENT_USER &&
+      ["mine.director", "hr.workforce"].includes(CURRENT_USER.user);
+
+    patch(
+      $("rp"),
+      `<div class="dm-wrap ${anim ? "dm-anim" : ""}">
+        <div class="dm-head">
+          <div><span class="dm-eyebrow"><i class="dot"></i>${E(A().name)} · AeroScout Tracking</span><h3>Personel &amp; RFID UG</h3></div>
+          <span class="dm-tag g"><i class="dot"></i>${onSite} Aktif</span>
+        </div>
+        <div class="dm-kpis">
+          <div class="dm-kpi" style="--d:0">
+            <div class="dm-kpi-top"><small>Tagged On-Site</small><span class="sx-ic gr">${I("users")}</span></div>
+            <div class="dm-kpi-main">
+              <b>${onSite}<em>/${all.length}</em></b>
+              ${dmRingSVG(activePct, "var(--green)", activePct + "%")}
+            </div>
+            <div class="dm-kpi-sub"><span>Roster aktif di tambang</span></div>
+          </div>
+          <div class="dm-kpi ${fatigueCnt ? "t-warn" : ""}" style="--d:1">
+            <div class="dm-kpi-top"><small>Alert Kelelahan</small><span class="sx-ic ${fatigueCnt ? "o" : "gr"}">${I("heart")}</span></div>
+            <div class="dm-kpi-main">
+              <b style="color:${fatigueCnt ? "var(--red2)" : "var(--green)"}">${fatigueCnt}</b>
+              <span class="dm-tag ${fatigueCnt ? "r" : "g"}">${fatigueCnt ? "PERLU CEK" : "AMAN"}</span>
+            </div>
+            <div class="dm-kpi-sub"><span>Ambang fatigue ≥ 60%</span></div>
+          </div>
+        </div>
+        <div class="dm-search-card" style="--d:2">
+          <div class="dm-search">${I("search")}<input id="pFiltQ" placeholder="Cari nama, ID karyawan, atau zona RFID…" value="${E(personnelFilter.q)}" /></div>
+          <div class="dm-sel-row">
+            <select id="pFiltBlk" aria-label="Filter Blok"><option value="ALL">Semua Blok</option>${blks.map((b) => `<option value="${b}" ${personnelFilter.blk === b ? "selected" : ""}>Blok ${b}</option>`).join("")}</select>
+            <select id="pFiltSt" aria-label="Filter Status"><option value="ALL">Semua Status</option><option value="on-site" ${personnelFilter.st === "on-site" ? "selected" : ""}>On-Site</option><option value="fatigue-alert" ${personnelFilter.st === "fatigue-alert" ? "selected" : ""}>Fatigue Alert</option><option value="standby" ${personnelFilter.st === "standby" ? "selected" : ""}>Standby / Rest</option></select>
+          </div>
+        </div>
+        <div class="dm-sec-h" style="--d:2"><span class="dm-sec-ht">${I("users")}Daftar Roster Lapangan</span><span class="dm-tag">${list.length} personel</span></div>
+        <div class="dm-list">${
+          list
+            .map((p, idx) => {
+              const tone =
+                p.status === "fatigue-alert" || p.fatigue_score >= 60
+                  ? "r"
+                  : p.status === "on-site"
+                    ? "g"
+                    : "y";
+              const stLbl =
+                p.status === "fatigue-alert"
+                  ? "Fatigue"
+                  : p.status === "on-site"
+                    ? "On-Site"
+                    : "Standby";
+              const fatCol =
+                p.fatigue_score >= 60
+                  ? "var(--red2)"
+                  : p.fatigue_score >= 35
+                    ? "var(--or)"
+                    : "var(--green)";
+              return `<div class="dm-row t-${tone}" style="--d:${idx}">
+                <div class="dm-row-top">
+                  <div class="dm-person-id">
+                    <span class="dm-av">${E(senderInitials(p.name))}</span>
+                    <span><b>${E(p.name)}</b><small>${E(p.emp_id)} · ${E(p.role)}</small></span>
+                  </div>
+                  <span class="dm-tag ${tone}"><i class="dot"></i>${stLbl}</span>
+                </div>
+                <div class="dm-kv2">
+                  <span class="dm-kv2-zone">${I("scan")}${E(p.rfid_tag)} · ${E(p.rfid_zone)}</span>
+                  <span class="dm-tag">Blok ${E(p.block_id)}</span>
+                </div>
+                <div class="dm-person-foot">
+                  <div class="dm-fat-col">
+                    <div class="dm-foot-row">
+                      <span>KIMPER ${E(p.kimper_valid)}</span>
+                      <span>Fatigue <b style="color:${fatCol}">${p.fatigue_score}%</b></span>
+                    </div>
+                    <div class="dm-bar"><i style="width:${clamp(p.fatigue_score, 0, 100)}%;background:${fatCol}"></i></div>
+                  </div>
+                  ${
+                    canEdit
+                      ? `<div class="dm-seg">
+                          <button class="${p.status === "on-site" ? "on" : ""}" data-a="pstat" data-id="${E(p.emp_id)}" data-v="on-site">On-Site</button>
+                          <button class="${p.status === "standby" ? "on" : ""}" data-a="pstat" data-id="${E(p.emp_id)}" data-v="standby">Istirahat</button>
+                        </div>`
+                      : ""
+                  }
+                </div>
+              </div>`;
+            })
+            .join("") ||
+          '<div class="dm-card" style="text-align:center;color:var(--mut);font-size:12.5px">Tidak ada personel sesuai filter saat ini.</div>'
+        }</div>
+      </div>`,
+    );
+  }
+
+  function renderSafetyRight(anim = false) {
+    const lm = areaLiveMetrics(S.area);
+    const rcs = lm.refugeChambers || [];
+    const blasts = (window.PTFI_DOMAIN.blasts || []).filter(
+      (b) => b.area === S.area,
+    );
+    const incs = (window.PTFI_DOMAIN.incidents || []).filter(
+      (i) => i.area === S.area,
+    );
+    const openIncs = incs.filter((i) => i.status !== "closed");
+    const openCrits =
+      openIncs.filter((i) => i.severity === "crit").length +
+      Object.values(flagsOf()).filter((v) => v === "restr").length;
+    const tarp = openCrits > 0 ? 3 : openIncs.length ? 2 : 1;
+    const tarpTitle = {
+      1: "Kondisi Operasi Normal",
+      2: "Status Waspada Lapangan",
+      3: "Pembatasan Zona Kritis",
+    }[tarp];
+    const canBlast =
+      CURRENT_USER &&
+      ["mine.director", "ug.safety", "ops.prod"].includes(CURRENT_USER.user);
+    const stages = ["planned", "cleared", "blasted", "ventilated"];
+
+    patch(
+      $("rp"),
+      `<div class="dm-wrap ${anim ? "dm-anim" : ""}">
+        <div class="dm-head">
+          <div><span class="dm-eyebrow"><i class="dot"></i>${E(A().name)} · Protokol K3</span><h3>Keselamatan &amp; Blasting</h3></div>
+          <button class="dm-cta" data-a="newinc">${I("alert")}<span>Lapor Insiden</span></button>
+        </div>
+        <div class="dm-tarp-hero l${tarp}" style="--d:0">
+          <div class="dm-tarp-hl">
+            <span class="sx-ic ${tarp === 3 ? "" : tarp === 2 ? "o" : "gr"}">${I(tarp === 1 ? "shield" : "alert")}</span>
+            <div><small>TARP LEVEL ${tarp}</small><b>${tarpTitle}</b></div>
+          </div>
+          <span class="dm-tarp-pill">${openCrits} zona kritis</span>
+        </div>
+
+        <div class="dm-sec-h" style="--d:1"><span class="dm-sec-ht">${I("shield")}Refuge Chamber &amp; Evakuasi</span><span class="dm-tag g"><i class="dot"></i>SIAGA</span></div>
+        <div class="dm-rc-grid">${rcs
+          .map(
+            (r, idx) => `<div class="dm-rc-tile" style="--d:${idx}">
+              <div class="dm-rc-top"><span><b>${E(r.id)}</b><small>${E(r.loc)}</small></span><span class="dm-tag g"><i class="dot"></i>${E(r.status)}</span></div>
+              <div class="dm-rc-gas"><span>O₂ Level<b>${r.o2}%</b></span><span>CO₂ Level<b>${r.co2}%</b></span></div>
+              <div class="dm-foot-row"><span>Kapasitas</span><b>${r.occ}/${r.cap} org</b></div>
+              <div class="dm-bar"><i style="width:${Math.max(4, Math.round((r.occ / Math.max(1, r.cap)) * 100))}%;background:var(--green)"></i></div>
+            </div>`,
+          )
+          .join("")}</div>
+
+        <div class="dm-sec-h" style="--d:2"><span class="dm-sec-ht">${I("drill")}Jadwal Drilling &amp; Blasting</span>${canBlast ? `<button class="dm-btn" data-a="newblast">+ Jadwal</button>` : ""}</div>
+        <div class="dm-list">${blasts
+          .map((b, idx) => {
+            const stCls =
+              b.status === "ventilated"
+                ? "g"
+                : b.status === "cleared" || b.status === "blasted"
+                  ? "y"
+                  : "b";
+            const curIdx = stages.indexOf(b.status);
+            const nextSt = stages[curIdx + 1];
+            return `<div class="dm-row t-${stCls}" style="--d:${idx}">
+              <div class="dm-row-top"><b>${E(b.id)} · Blok ${E(b.block_id)}</b><span class="dm-tag ${stCls}">${E(b.status)}</span></div>
+              <div class="dm-meta"><span>${E(b.scheduled_time)}</span><span>Radius ${b.clearance_m} m</span><span>${b.holes} hole · ${b.charge_kg} kg</span></div>
+              <div class="dm-pipe">${stages.map((st, si) => `<div class="dm-pipe-step ${si < curIdx ? "done" : si === curIdx ? "cur" : ""}"><i class="dm-pipe-dot"></i><span>${st}</span></div>`).join("")}</div>
+              ${canBlast && nextSt ? `<div class="dm-actions"><button class="dm-btn pri" data-a="blastnext" data-id="${E(b.id)}" data-v="${nextSt}">Lanjut → ${nextSt}</button></div>` : ""}
+            </div>`;
+          })
+          .join("")}</div>
+
+        <div class="dm-sec-h" style="--d:3"><span class="dm-sec-ht">${I("alert")}Insiden Terbuka</span><span class="dm-tag ${openIncs.length ? "y" : "g"}">${openIncs.length} aktif</span></div>
+        <div class="dm-list">${
+          incs
+            .slice(0, 6)
+            .map((inc, idx) => {
+              const tone =
+                inc.status === "closed"
+                  ? "g"
+                  : inc.severity === "crit"
+                    ? "r"
+                    : "y";
+              return `<div class="dm-row t-${tone}" style="--d:${idx}">
+                <div class="dm-row-top"><b>${E(inc.title)}</b><span class="dm-tag ${tone}">${E(inc.status)}</span></div>
+                <div class="dm-meta"><span>${E(inc.category)}</span><span>Blok ${E(inc.block_id || "-")}</span><span>TARP ${inc.tarp_level}</span></div>
+                <p style="font-size:11.5px;color:#4b5563;line-height:1.45">${E(inc.description)}</p>
+                ${inc.status !== "closed" ? `<div class="dm-actions"><button class="dm-btn" data-a="incclose" data-id="${E(inc.id)}">Tandai Selesai</button></div>` : ""}
+              </div>`;
+            })
+            .join("") ||
+          '<div class="dm-row t-g"><div class="dm-row-top"><b>Tidak Ada Insiden Aktif</b><span class="dm-tag g">AMAN</span></div><p style="font-size:11.5px;color:var(--mut)">Seluruh zona kerja berada dalam kondisi operasional aman.</p></div>'
+        }</div>
+      </div>`,
+    );
+  }
+
+  function renderEcologyRight(anim = false) {
+    const lm = areaLiveMetrics(S.area);
+    const em = lm.ecologyMetrics || A().ecologyMetrics;
+    const minPh = Math.min(...em.map((x) => x.ph));
+    const maxTss = Math.max(...em.map((x) => x.tss));
+    const compliantCnt = em.filter((m) => m.ph >= 6.6 && m.tss <= 40).length;
+    const tssPct = clamp(Math.round((maxTss / 40) * 100), 5, 100);
+    const phMarginPct = clamp(Math.round(((minPh - 5.5) / 3) * 100), 10, 100);
+    const incs = (window.PTFI_DOMAIN.incidents || []).filter(
+      (i) => i.area === S.area && i.category === "Lingkungan",
+    );
+
+    patch(
+      $("rp"),
+      `<div class="dm-wrap ${anim ? "dm-anim" : ""}">
+        <div class="dm-head">
+          <div><span class="dm-eyebrow"><i class="dot"></i>${E(A().name)} · Baku Mutu</span><h3>Ekologi, ModADA &amp; ARD</h3></div>
+          <button class="dm-cta" data-a="newinc">${I("leaf")}<span>+ Sampel</span></button>
+        </div>
+        <div class="dm-kpis">
+          <div class="dm-kpi ${minPh < 6.6 ? "t-warn" : ""}" style="--d:0">
+            <div class="dm-kpi-top"><small>pH Terendah</small><span class="sx-ic ${minPh < 6.6 ? "o" : "gr"}">${I("drop")}</span></div>
+            <div class="dm-kpi-main">
+              <b style="color:${minPh < 6.6 ? "var(--or)" : "var(--green)"}">${minPh.toFixed(2)}</b>
+              ${dmRingSVG(phMarginPct, minPh < 6.6 ? "var(--or)" : "var(--green)", minPh < 6.6 ? "WARN" : "OK")}
+            </div>
+            <div class="dm-kpi-sub"><span>Ambang aman ≥ 6,60</span></div>
+          </div>
+          <div class="dm-kpi ${maxTss > 40 ? "t-crit" : ""}" style="--d:1">
+            <div class="dm-kpi-top"><small>TSS Tertinggi</small><span class="sx-ic ${maxTss > 40 ? "" : "b"}">${I("layers")}</span></div>
+            <div class="dm-kpi-main">
+              <b style="color:${maxTss > 40 ? "var(--red2)" : "var(--ink)"}">${maxTss}<em>mg/L</em></b>
+              <span class="dm-tag ${maxTss > 40 ? "r" : "g"}">${maxTss > 40 ? "LEBIH" : "PATUH"}</span>
+            </div>
+            <div class="dm-meter"><i style="width:${tssPct}%;background:${maxTss > 40 ? "var(--red2)" : "var(--bl)"}"></i></div>
+            <div class="dm-kpi-sub"><span>Batas maks ≤ 40 mg/L</span></div>
+          </div>
+        </div>
+
+        <div class="dm-sec-h" style="--d:2"><span class="dm-sec-ht">${I("leaf")}Titik Pemantauan Lingkungan</span><span class="dm-tag ${compliantCnt === em.length ? "g" : "y"}">${compliantCnt}/${em.length} PATUH</span></div>
+        <div class="dm-list">${em
+          .map((m, i) => {
+            const ok = m.ph >= 6.6 && m.tss <= 40;
+            const util = clamp(Math.round((m.val / m.cap) * 100), 0, 100);
+            return `<div class="dm-row t-${ok ? "g" : "y"}" style="--d:${i}">
+              <div class="dm-row-top"><b>${E(ECO[i])}</b><span class="dm-tag ${ok ? "g" : "y"}"><i class="dot"></i>${ok ? "PATUH" : "DOSING AKTIF"}</span></div>
+              <div class="dm-strip3">
+                <div><small>pH Air</small><b style="color:${m.ph < 6.6 ? "var(--or)" : "var(--ink)"}">${m.ph.toFixed(2)}</b></div>
+                <div><small>Kadar TSS</small><b style="color:${m.tss > 40 ? "var(--red2)" : "var(--ink)"}">${m.tss} mg/L</b></div>
+                <div><small>Utilisasi</small><b>${util}%</b></div>
+              </div>
+              <div class="dm-bar"><i style="width:${util}%;background:${ok ? "linear-gradient(90deg,var(--gp),var(--green))" : "linear-gradient(90deg,#f59e0b,#f97316)"}"></i></div>
+            </div>`;
+          })
+          .join("")}</div>
+
+        <div class="dm-sec-h" style="--d:3"><span class="dm-sec-ht">${I("log")}Log Lingkungan</span><span class="dm-tag">${incs.length} catatan</span></div>
+        <div class="dm-list">${
+          incs
+            .map(
+              (inc, idx) =>
+                `<div class="dm-row t-${inc.status === "closed" ? "g" : "y"}" style="--d:${idx}"><div class="dm-row-top"><b>${E(inc.title)}</b><span class="dm-tag ${inc.status === "closed" ? "g" : "y"}">${E(inc.status)}</span></div><p style="font-size:11.5px;color:#4b5563;line-height:1.45">${E(inc.description)}</p></div>`,
+            )
+            .join("") ||
+          '<div class="dm-row t-g"><div class="dm-row-top"><b>Seluruh Titik Sesuai Baku Mutu</b><span class="dm-tag g"><i class="dot"></i>NORMAL</span></div><p style="font-size:11.5px;color:var(--mut)">Tidak ada deviasi kualitas air atau sedimentasi pada area ini.</p></div>'
+        }</div>
+      </div>`,
+    );
+  }
+
+  /* ---------- Interactive Modals (Assign Picker, Route Picker, CMMS WO, Mill/Portsite, Broadcast, Incident, Blast, User Mgmt, Change Password) ---------- */
+  function openBlockAssignModal(uid) {
+    const u = fleet().find((x) => x.id === uid);
+    if (!u) return;
+    if (S.locked[uid]) {
+      toast(`Target ${uid} dikunci — buka kunci unit terlebih dahulu`);
+      return;
+    }
+    const blks = blocks().filter((b) => b.act);
+    openModal(
+      "assign",
+      `Alihkan Blok — ${uid}`,
+      `<p style="margin-bottom:12px">Pilih blok tujuan untuk <b>${E(u.n)}</b> (saat ini di blok <b>${E(u.blk)}</b>):</p>
+       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-bottom:14px">${blks
+         .map((b) => {
+           const dis =
+             b.flag === "restr" &&
+             !["mine.director", "ug.safety"].includes(CURRENT_USER?.user);
+           return `<button class="pt-pick-btn ${b.id === u.blk ? "on" : ""}" data-a="pickblk" data-id="${E(uid)}" data-v="${E(b.id)}" ${dis ? "disabled" : ""}>
+             <b>Blok ${E(b.id)}</b><small>${b.flag ? FLAGTXT[b.flag] : "Normal"} · ${b.u} unit</small></button>`;
+         })
+         .join("")}</div>
+       <label style="font-size:12.5px;display:block">Alasan pengalihan (wajib untuk audit):<input id="assignReason" class="sinput" placeholder="Mis. optimasi antrean drawpoint" style="margin-top:6px" /></label>`,
+    );
+  }
+
+  function openRoutePickerModal(uid) {
+    const cur = (S.routeAlt && S.routeAlt[uid]) || false;
+    const opts = [
+      {
+        v: "",
+        title: "Rute Utama · Crusher #1",
+        desc: "Jalur standar prioritas (0% penalti cycle time)",
+      },
+      {
+        v: "alt",
+        title: "Rute Alternatif · Crusher #2",
+        desc: "Menghindari antrean north loop (+8% cycle time)",
+      },
+      {
+        v: "bypass",
+        title: "Ore Pass Selatan · Bypass",
+        desc: "Pengalihan sementara selama inspeksi belt (+4% cycle time)",
+      },
+    ];
+    openModal(
+      "route",
+      `Pengaturan Rute — ${uid}`,
+      `<p style="margin-bottom:12px">Pilih jalur haulage / rail untuk <b>${E(uid)}</b>:</p>
+       <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">${opts
+         .map((o) => {
+           const active =
+             (o.v === "" && !cur) ||
+             cur === o.v ||
+             (o.v === "alt" && cur === true);
+           return `<button class="pt-pick-btn ${active ? "on" : ""}" data-a="pickroute" data-id="${E(uid)}" data-v="${o.v}">
+             <b>${o.title}</b><small>${o.desc}</small></button>`;
+         })
+         .join("")}</div>
+       <label style="font-size:12.5px;display:block">Catatan / Alasan:<input id="routeReason" class="sinput" placeholder="Mis. kepadatan crusher #1" style="margin-top:6px" /></label>`,
+    );
+  }
+
+  function openMillPortModal() {
+    const lm = areaLiveMetrics(S.area);
+    const m = lm.millMetrics || {};
+    const p = lm.portsiteMetrics || {};
+    openModal(
+      "millport",
+      `Mill (Mile 74) & Portsite Amamapare — ${A().short}`,
+      `<div class="sx">
+        <div class="sx-kpis">
+          <div class="sx-card"><div class="sx-kh">SAG Mill Throughput</div><div class="sx-kb"><b>${fmt(m.sagThroughputTph || 0)}</b><span class="sx-pill">tph</span></div></div>
+          <div class="sx-card"><div class="sx-kh">Ball Mill Throughput</div><div class="sx-kb"><b>${fmt(m.ballThroughputTph || 0)}</b><span class="sx-pill">tph</span></div></div>
+          <div class="sx-card"><div class="sx-kh">Flotation Cu Recovery</div><div class="sx-kb"><b>${m.cuRecoveryPct || 0}%</b><span class="sx-pill">Au ${m.auRecoveryPct || 0}%</span></div></div>
+          <div class="sx-card"><div class="sx-kh">Stockpile Amamapare</div><div class="sx-kb"><b>${fmt(p.stockpileDmt || 0)}</b><span class="sx-pill">dmt</span></div></div>
+        </div>
+        <div class="sx-grid">
+          <div class="sx-card" style="padding:18px"><h4 style="margin-bottom:10px">Konsentrator · Mile 74</h4>
+            <p>Kadar konsentrat tembaga: <b>${m.concGradeCuPct || 0}% Cu</b></p>
+            <p>Kelembapan filter cake: <b>${m.concMoisturePct || 0}%</b></p>
+            <p>Densitas slurry pipeline: <b>${m.slurryDensityPct || 0}% solid</b></p>
+            <p>Tekanan pipa konsentrat: <b>${p.pipelinePressureBar || 0} bar</b></p>
+          </div>
+          <div class="sx-card" style="padding:18px"><h4 style="margin-bottom:10px">Pengapalan · Portsite Amamapare</h4>
+            <p>Kapal sandar: <b>${E(p.vesselName || "-")}</b></p>
+            <p>Progres muat konsentrat: <b>${p.vesselProgressPct || 0}%</b></p>
+            <p>Laju dewatering: <b>${p.dewateringRateTph || 0} tph</b></p>
+            <p>Estimasi selesai (ETA): <b>${E(p.vesselEta || "-")}</b></p>
+          </div>
+        </div>
+      </div>`,
+    );
+  }
+
+  function openWorkOrdersModal(filterUnitId = "") {
+    const wos = window.PTFI_DOMAIN.workOrders || [];
+    const areaUnits = fleet();
+    const canWo =
+      CURRENT_USER && ["mine.director", "ops.prod"].includes(CURRENT_USER.user);
+    openModal(
+      "wo",
+      "CMMS Maintenance & Work Orders",
+      `<div style="display:flex;flex-direction:column;gap:14px">
+        ${
+          canWo
+            ? `<form id="woForm" class="pt-form" style="padding:12px;border:1px solid var(--line);border-radius:16px;background:var(--bg)">
+                <label>Unit Armada<select id="woUnit">${areaUnits.map((u) => `<option value="${E(u.id)}" ${u.id === filterUnitId ? "selected" : ""}>${E(u.id)} (${E(u.n)})</option>`).join("")}</select></label>
+                <label>Jenis<select id="woType"><option>Corrective</option><option>Breakdown</option><option>PM-250</option><option>PM-500</option></select></label>
+                <label>Prioritas<select id="woPrio"><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option></select></label>
+                <label>ETR (jam)<input id="woEta" type="number" step="0.5" value="3.5" /></label>
+                <label class="full">Deskripsi Pekerjaan<input id="woTitle" required placeholder="Mis. penggantian selang hidrolik boom" /></label>
+                <label>Suku Cadang<input id="woParts" placeholder="Filter / Seal Kit" /></label>
+                <label>Teknisi<input id="woTech" value="Tim Mekanik UG" /></label>
+                <div class="full"><button type="submit" class="btn">Buat Work Order</button></div>
+              </form>`
+            : ""
+        }
+        <div class="dm-list" style="max-height:360px">${wos
+          .map((w) => {
+            const cls =
+              w.status === "completed"
+                ? "g"
+                : w.priority === "critical"
+                  ? "r"
+                  : "y";
+            return `<div class="dm-row"><div class="dm-row-top"><b>${E(w.id)} · ${E(w.unit_id)} (${E(w.area)})</b><span class="dm-tag ${cls}">${E(w.status.toUpperCase())}</span></div>
+              <div>${E(w.title)}</div>
+              <div class="dm-meta"><span>Tipe: ${E(w.wo_type)}</span><span>Teknisi: ${E(w.technician)}</span><span>ETR: ${w.eta_hours} j</span><span>Parts: ${E(w.parts)}</span></div>
+              ${
+                canWo && w.status !== "completed"
+                  ? `<div class="dm-actions">
+                      ${w.status === "open" ? `<button class="dm-btn" data-a="wost" data-id="${E(w.id)}" data-v="in_progress">Mulai Kerjakan</button>` : ""}
+                      <button class="dm-btn pri" data-a="wost" data-id="${E(w.id)}" data-v="completed">Selesai (Unit Siap)</button>
+                    </div>`
+                  : ""
+              }
+            </div>`;
+          })
+          .join("")}</div>
+      </div>`,
+    );
+  }
+
+  function openNewIncidentModal() {
+    const blks = blocks().filter((b) => b.act);
+    openModal(
+      "newinc",
+      `Lapor Insiden / Observasi — ${A().short}`,
+      `<form id="incForm" class="pt-form">
+        <label>Kategori<select id="incCat"><option>K3</option><option>Geoteknik</option><option>Lingkungan</option><option>Armada</option></select></label>
+        <label>Tingkat<select id="incSev"><option value="warn">Peringatan (Warning)</option><option value="crit">Kritis (Critical)</option><option value="ok">Observasi / Near-Miss</option></select></label>
+        <label>Blok / Lokasi<select id="incBlk"><option value="">Umum / Seluruh Area</option>${blks.map((b) => `<option value="${E(b.id)}">Blok ${E(b.id)}</option>`).join("")}</select></label>
+        <label>Level TARP<select id="incTarp"><option value="1">TARP 1 (Normal)</option><option value="2" selected>TARP 2 (Waspada)</option><option value="3">TARP 3 (Pembatasan)</option></select></label>
+        <label class="full">Judul Kejadian<input id="incTitle" required placeholder="Ringkasan insiden / temuan lapangan" /></label>
+        <label class="full">Rincian & Tindakan Awal<textarea id="incDesc" rows="3" required placeholder="Jelaskan kondisi aktual dan tindakan pengamanan awal…"></textarea></label>
+        <div class="full"><button type="submit" class="btn">Kirim Laporan Insiden</button></div>
+      </form>`,
+    );
+  }
+
+  function openNewBlastModal() {
+    const blks = blocks().filter((b) => b.act);
+    openModal(
+      "newblast",
+      `Jadwalkan Peledakan — ${A().short}`,
+      `<form id="blastForm" class="pt-form">
+        <label>Blok<select id="blBlk">${blks.map((b) => `<option value="${E(b.id)}">Blok ${E(b.id)}</option>`).join("")}</select></label>
+        <label>Jam Target<input id="blTime" value="17:30 WIB" required /></label>
+        <label>Radius Clearance (m)<input id="blRad" type="number" value="180" /></label>
+        <label>Jumlah Lubang<input id="blHoles" type="number" value="28" /></label>
+        <label>Isian Bahan Peledak (kg)<input id="blKg" type="number" value="540" /></label>
+        <div class="full"><button type="submit" class="btn">Simpan Jadwal Blasting</button></div>
+      </form>`,
+    );
+  }
+
+  const ROC_TEMPLATES = [
+    {
+      label: "Prioritas MineGem",
+      area: "ALL",
+      prio: "info",
+      text: "Seluruh area agar memprioritaskan unit MineGem pada drawpoint basah dan menjaga rasio ventilasi > 98%.",
+    },
+    {
+      label: "Clearance Blasting",
+      area: "GBC",
+      prio: "urgent",
+      text: "Clearance peledakan dimulai 30 menit lagi. Kosongkan akses drift radius 180 m dan konfirmasi posisi aman ke ROC.",
+    },
+    {
+      label: "Pengalihan Crusher",
+      area: "GBC",
+      prio: "warn",
+      text: "Antrean haulage Crusher #1 meningkat. Alihkan unit dispatch north loop menuju Bypass Ore Pass Selatan.",
+    },
+    {
+      label: "Serah Terima Shift",
+      area: "ALL",
+      prio: "info",
+      text: "Persiapan serah terima shift. Verifikasi log drawpoint, checklist keselamatan, dan sinkronisasi data sebelum pergantian jam.",
+    },
+  ];
+
+  function senderInitials(name) {
+    const parts = String(name || "ROC")
+      .replace(/[^A-Za-z\s]/g, "")
+      .trim()
+      .split(/\s+/);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return (parts[0] || "RO").slice(0, 2).toUpperCase();
+  }
+
+  function openBroadcastModal() {
+    window.PTFI_DOMAIN.unreadBroadcasts = 0;
+    renderTop();
+    const msgs = window.PTFI_DOMAIN.broadcasts || [];
+    const urgentN = msgs.filter((m) => m.priority === "urgent").length;
+    const warnN = msgs.filter((m) => m.priority === "warn").length;
+    const onDuty = (window.PTFI_DOMAIN.personnel || []).filter(
+      (p) => p.status === "on_duty",
+    ).length;
+    const online = window.PTFI_DOMAIN.sseConnected;
+    const shiftTitle = CUR_SHIFT === "night" ? "Shift Malam" : "Shift Pagi";
+    const shiftWin = CUR_SHIFT === "night" ? "18:00 – 06:00" : "06:00 – 18:00";
+
+    const filtered = msgs.filter(
+      (m) =>
+        (rocFilter.prio === "ALL" || m.priority === rocFilter.prio) &&
+        (rocFilter.area === "ALL" || m.area === rocFilter.area),
+    );
+
+    const prioChip = (k, lbl) =>
+      `<button class="pt-chip ${rocFilter.prio === k ? "on" : ""}" data-a="rocfilt" data-v="${k}">${k !== "ALL" ? '<i class="dot"></i>' : ""}${lbl}</button>`;
+
+    const feedHtml = filtered.length
+      ? filtered
+          .map((m, idx) => {
+            const pCls =
+              m.priority === "urgent"
+                ? "urgent"
+                : m.priority === "warn"
+                  ? "warn"
+                  : "info";
+            const tagCls =
+              m.priority === "urgent" ? "r" : m.priority === "warn" ? "y" : "b";
+            const prioLabel =
+              m.priority === "urgent"
+                ? "DARURAT"
+                : m.priority === "warn"
+                  ? "PERINGATAN"
+                  : "INFORMASI";
+            const av = senderInitials(m.sender);
+            const tStr = new Date(m.ts).toLocaleString("id-ID", {
+              timeZone: "Asia/Jakarta",
+              day: "2-digit",
+              month: "short",
+              year: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+              second: "2-digit",
+            });
+            return `<article class="pt-roc-item ${pCls}" style="--d:${Math.min(idx, 10)}">
+              <div class="pt-roc-top">
+                <div class="pt-roc-sender">
+                  <span class="pt-roc-av">${E(av)}</span>
+                  <div><b>${E(m.sender)}</b><small>${E(m.role)}</small></div>
+                </div>
+                <div class="pt-roc-badges">
+                  <span class="dm-tag ${tagCls}">${prioLabel}</span>
+                  <span class="dm-tag">${E(m.area === "ALL" ? "SEMUA AREA" : m.area)}</span>
+                </div>
+              </div>
+              <p class="pt-roc-msg">${E(m.message)}</p>
+              <div class="pt-roc-foot">
+                <span>${tStr} WIB · Kanal ROC Dispatch</span>
+                <span style="display:flex;gap:6px">
+                  <button type="button" class="dm-btn" data-a="roccopy" data-id="${idx}">${I("copy")}Salin</button>
+                  <button type="button" class="dm-btn" data-a="rocreply" data-v="${E(m.area)}">Balas Area</button>
+                </span>
+              </div>
+            </article>`;
+          })
+          .join("")
+      : `<div class="sx-an ok"><div class="st">${I("radio")}Kosong</div><b class="t">Tidak ada siaran pada filter ini</b><p>Ubah filter prioritas atau area untuk melihat log komunikasi ruang kendali lainnya.</p></div>`;
+
+    const areas = [
+      ["ALL", "Semua Area"],
+      ["GBC", "GBC"],
+      ["DMLZ", "DMLZ"],
+      ["BGS", "Big Gossan"],
+    ];
+    const prios = [
+      ["info", "Informasi", "Koordinasi shift"],
+      ["warn", "Peringatan", "Waspada drift"],
+      ["urgent", "Darurat", "Evakuasi / Stop"],
+    ];
+
+    openModal(
+      "broadcast",
+      "Siaran Ruang Kendali (ROC Dispatch)",
+      `<div class="sx pt-roc">
+        <div class="sx-kpis">
+          <div class="sx-card">
+            <div class="sx-kh"><span class="sx-ic b">${I("radio")}</span>Total Siaran</div>
+            <div class="sx-kb"><b>${msgs.length}</b><span class="sx-pill">${online ? "SSE Live" : "Polling"}</span></div>
+          </div>
+          <div class="sx-card">
+            <div class="sx-kh"><span class="sx-ic o">${I("alert")}</span>Prioritas Tinggi</div>
+            <div class="sx-kb"><b>${urgentN + warnN}</b><span class="sx-pill">${urgentN} darurat · ${warnN} warn</span></div>
+          </div>
+          <div class="sx-card">
+            <div class="sx-kh"><span class="sx-ic gr">${I("users")}</span>Personel Terhubung</div>
+            <div class="sx-kb"><b>${onDuty}</b><span class="sx-pill">On-Duty · 3 Tambang</span></div>
+          </div>
+          <div class="sx-card">
+            <div class="sx-kh"><span class="sx-ic p">${I("shield")}</span>Window Operasi</div>
+            <div class="sx-kb"><b style="font-size:24px">${shiftTitle}</b><span class="sx-pill">${shiftWin}</span></div>
+          </div>
+        </div>
+
+        <div class="sx-grid">
+          <div>
+            <div class="sx-lbl"><span>${I("radio")}Log Siaran &amp; Instruksi ROC</span><small style="text-transform:none;letter-spacing:0">${filtered.length} tampil</small></div>
+            <div class="pt-roc-filters">
+              <div class="pt-roc-chips">
+                ${prioChip("ALL", "Semua")}
+                ${prioChip("urgent", "Darurat")}
+                ${prioChip("warn", "Peringatan")}
+                ${prioChip("info", "Informasi")}
+              </div>
+              <select id="rocFiltArea" class="qx-shsel" aria-label="Filter area siaran">
+                ${areas.map(([k, l]) => `<option value="${k}" ${rocFilter.area === k ? "selected" : ""}>${l}</option>`).join("")}
+              </select>
+            </div>
+            <div class="pt-roc-feed">${feedHtml}</div>
+          </div>
+
+          <div class="sx-card pt-roc-comp">
+            <div class="pt-roc-comp-h">
+              <span class="sx-ic b">${I("send")}</span>
+              <div><b>Komposer Instruksi ROC</b><small>Siaran langsung ke seluruh terminal aktif</small></div>
+            </div>
+            <form id="bcForm">
+              <input type="hidden" id="bcArea" value="${E(rocDraft.area)}" />
+              <input type="hidden" id="bcPrio" value="${E(rocDraft.prio)}" />
+
+              <div class="pt-roc-fld">
+                <label>Area Tujuan</label>
+                <div class="pt-seg-grid">
+                  ${areas.map(([k, l]) => `<button type="button" class="pt-seg-btn ${rocDraft.area === k ? "on" : ""}" data-a="rocarea" data-v="${k}">${l}</button>`).join("")}
+                </div>
+              </div>
+
+              <div class="pt-roc-fld">
+                <label>Tingkat Prioritas</label>
+                <div class="pt-prio-cards">
+                  ${prios.map(([k, t, s]) => `<button type="button" class="pt-prio-card ${rocDraft.prio === k ? "on" : ""}" data-a="rocprio" data-v="${k}"><b>${t}</b><small>${s}</small></button>`).join("")}
+                </div>
+              </div>
+
+              <div class="pt-roc-fld">
+                <label>Template Operasional Cepat</label>
+                <div class="pt-tpls">
+                  ${ROC_TEMPLATES.map((t, i) => `<button type="button" class="pt-tpl" data-a="roctpl" data-id="${i}">+ ${t.label}</button>`).join("")}
+                </div>
+              </div>
+
+              <div class="pt-roc-fld">
+                <label><span>Pesan Instruksi</span><span id="bcCount" style="font-weight:500;text-transform:none;letter-spacing:0">${rocDraft.msg.length}/320</span></label>
+                <textarea id="bcMsg" class="pt-roc-ta" maxlength="320" required placeholder="Tulis instruksi koordinasi shift, drawpoint, haulage, atau safety clearance…">${E(rocDraft.msg)}</textarea>
+              </div>
+
+              <button type="submit" class="btn pt-roc-submit">${I("send")}Kirim Siaran Real-Time</button>
+            </form>
+            <div class="sx-dash"></div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--mut);flex-wrap:wrap">
+              <span>Pengirim: <b style="color:var(--ink)">${E(CURRENT_USER?.name || "Dispatcher")}</b></span>
+              <span>Kanal: ROC SSE-Push · Audit Aktif</span>
+            </div>
+          </div>
+        </div>
+      </div>`,
+    );
+  }
+
+  function openChangePassModal() {
+    openModal(
+      "chgpass",
+      "Ganti Kata Sandi Akun",
+      `<form id="chgPassForm" class="pt-form">
+        <label class="full">Kata Sandi Saat Ini<input id="cpCur" type="password" required /></label>
+        <label class="full">Kata Sandi Baru (min. 8 karakter)<input id="cpNew" type="password" minlength="8" required /></label>
+        <label class="full">Konfirmasi Kata Sandi Baru<input id="cpConf" type="password" minlength="8" required /></label>
+        <div class="full"><button type="submit" class="btn">Perbarui Kata Sandi</button></div>
+      </form>`,
+    );
+  }
+
+  /* ---------- User Management & RBAC (modern card layout) ---------- */
+  const UM_TINTS = [
+    ["#e5eee6", "#2c5a34"],
+    ["#e8f1fe", "#1d5fc2"],
+    ["#fff0d4", "#8a5a00"],
+    ["#eee9fd", "#6b3fd4"],
+    ["#fde8e7", "#c0353a"],
+    ["#e1f2ef", "#17766a"],
+  ];
+
+  function umTint(seed) {
+    let h = 0;
+    for (const c of String(seed)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    return UM_TINTS[h % UM_TINTS.length];
+  }
+
+  function umPageLabel(key) {
+    const p = (typeof PAGES !== "undefined" ? PAGES : []).find(
+      (x) => x[0] === key,
+    );
+    return p ? p[2] : key;
+  }
+
+  function umChips(items, cls, max) {
+    if (!items || !items.length)
+      return '<span class="um-chip more">Tidak ada</span>';
+    const shown = items.slice(0, max);
+    const rest = items.length - shown.length;
+    return (
+      shown.map((t) => `<span class="um-chip ${cls}">${E(t)}</span>`).join("") +
+      (rest > 0 ? `<span class="um-chip more">+${rest}</span>` : "")
+    );
+  }
+
+  function umCardHTML(u, idx) {
+    const me = CURRENT_USER && u.user === CURRENT_USER.user;
+    const tint = umTint(u.user);
+    const totalPages = (typeof PAGES !== "undefined" ? PAGES : []).length || 1;
+    const nPages = (u.pages || []).length;
+    const cover = clamp(Math.round((nPages / totalPages) * 100), 0, 100);
+    const actions = me
+      ? `<span style="font-size:11.5px;color:var(--mut);padding:6px 2px">Akun yang sedang Anda gunakan</span>`
+      : `<button type="button" class="um-btn ${u.active ? "dan" : "ok"}" data-um="utoggle" data-id="${E(u.user)}" data-v="${u.active ? "0" : "1"}">${u.active ? "Nonaktifkan" : "Aktifkan"}</button>
+         <button type="button" class="um-btn" data-um="uresetpw" data-id="${E(u.user)}">${I("lock")}Reset Sandi</button>`;
+    return `<article class="um-card ${u.active ? "" : "off"}" style="--d:${Math.min(idx, 10)}">
+      <div class="um-top">
+        <span class="um-av" style="background:${tint[0]};color:${tint[1]}">${E(senderInitials(u.name))}<i class="um-dot ${u.active ? "on" : ""}"></i></span>
+        <div class="um-id"><b>${E(u.name)}${me ? '<span class="um-me">Anda</span>' : ""}</b><small>@${E(u.user)} · ${E(u.empId)}</small></div>
+        <span class="dm-tag ${u.active ? "g" : "r"}"><i class="dot"></i>${u.active ? "Aktif" : "Nonaktif"}</span>
+      </div>
+      <div class="um-role">${I("shield")}${E(u.role)}</div>
+      <div class="um-sec"><span class="um-lbl">Modul</span><div class="um-chips">${umChips((u.pages || []).map(umPageLabel), "", 3)}</div></div>
+      <div class="um-sec"><span class="um-lbl">Area</span><div class="um-chips">${umChips(u.areas || [], "a", 4)}</div></div>
+      <div class="um-cover"><div class="dm-bar"><i style="width:${cover}%;background:linear-gradient(90deg,var(--gp),var(--green))"></i></div><small>${nPages}/${totalPages} modul</small></div>
+      <div class="um-foot">${actions}</div>
+    </article>`;
+  }
+
+  function umFiltered() {
+    const q = umState.q.trim().toLowerCase();
+    return (umState.users || [])
+      .filter((u) => {
+        if (umState.st === "ACTIVE" && !u.active) return false;
+        if (umState.st === "OFF" && u.active) return false;
+        if (!q) return true;
+        return `${u.name} ${u.user} ${u.empId} ${u.role}`
+          .toLowerCase()
+          .includes(q);
+      })
+      .sort((a, b) => {
+        const am = CURRENT_USER && a.user === CURRENT_USER.user ? 0 : 1;
+        const bm = CURRENT_USER && b.user === CURRENT_USER.user ? 0 : 1;
+        if (am !== bm) return am - bm;
+        if (a.active !== b.active) return a.active ? -1 : 1;
+        return String(a.name).localeCompare(String(b.name), "id");
+      });
+  }
+
+  function umListHTML() {
+    const rows = umFiltered();
+    if (!rows.length) {
+      return `<div class="um-empty"><b>Tidak ada akun yang cocok</b>Coba ubah kata kunci pencarian atau filter status.</div>`;
+    }
+    return rows.map((u, i) => umCardHTML(u, i)).join("");
+  }
+
+  function umMatrixHTML() {
+    const rows = umFiltered();
+    const pagesAll = typeof PAGES !== "undefined" ? PAGES : [];
+    const areaKeys = typeof AREAS !== "undefined" ? Object.keys(AREAS) : [];
+    if (!rows.length) {
+      return `<div class="um-empty"><b>Tidak ada akun yang cocok</b>Coba ubah kata kunci pencarian atau filter status.</div>`;
+    }
+    const th = (t) => `<th class="c"><span>${E(t)}</span></th>`;
+    const cell = (on) =>
+      `<td class="c"><span class="umx ${on ? "on" : ""}">${on ? "✓" : "–"}</span></td>`;
+    const body = rows
+      .map((u) => {
+        const tint = umTint(u.user);
+        return `<tr class="${u.active ? "" : "off"}">
+          <td class="s"><div class="umx-id"><span class="um-av sm" style="background:${tint[0]};color:${tint[1]}">${E(senderInitials(u.name))}</span><span><b>${E(u.name)}</b><small>${E(u.role)}</small></span></div></td>
+          ${pagesAll.map((p) => cell((u.pages || []).includes(p[0]))).join("")}
+          ${areaKeys.map((k) => cell((u.areas || []).includes(k))).join("")}
+          <td class="c"><span class="dm-tag ${u.active ? "g" : "r"}"><i class="dot"></i>${u.active ? "Aktif" : "Nonaktif"}</span></td>
+        </tr>`;
+      })
+      .join("");
+    return `<div class="umfs-matrix"><table>
+      <thead>
+        <tr><th class="s" rowspan="2">Akun</th><th class="g" colspan="${pagesAll.length}">Modul</th><th class="g" colspan="${areaKeys.length}">Area</th><th class="c" rowspan="2"><span>Status</span></th></tr>
+        <tr>${pagesAll.map((p) => th(p[2])).join("")}${areaKeys.map((k) => th(k)).join("")}</tr>
+      </thead>
+      <tbody>${body}</tbody>
+    </table></div>`;
+  }
+
+  function umBodyHTML() {
+    return umState.view === "matrix"
+      ? umMatrixHTML()
+      : `<div class="umfs-grid">${umListHTML()}</div>`;
+  }
+
+  function renderUserMgmtList() {
+    const box = $("umBody");
+    if (box) box.innerHTML = umBodyHTML();
+  }
+
+  function umSetDrawer(open) {
+    umState.create = !!open;
+    $("umDrawer")?.classList.toggle("open", umState.create);
+    $("umScrim")?.classList.toggle("open", umState.create);
+    $("umAddBtn")?.classList.toggle("on", umState.create);
+    if (umState.create) setTimeout(() => $("nuEmp")?.focus(), 380);
+  }
+
+  function closeUserMgmt() {
+    const ov = $("umFs");
+    if (ov) ov.remove();
+    document.body.style.overflow = "";
+    umState.create = false;
+  }
+
+  function umHandleClick(e) {
+    const el = e.target.closest && e.target.closest("[data-um]");
+    if (!el) return;
+    const k = el.dataset.um;
+    if (k === "close") {
+      closeUserMgmt();
+    } else if (k === "new") {
+      umSetDrawer(!umState.create);
+    } else if (k === "closedrawer") {
+      umSetDrawer(false);
+    } else if (k === "filt") {
+      umState.st = el.dataset.v || "ALL";
+      document
+        .querySelectorAll('#umFs [data-um="filt"]')
+        .forEach((b) => b.classList.toggle("on", b.dataset.v === umState.st));
+      renderUserMgmtList();
+    } else if (k === "view") {
+      umState.view = el.dataset.v === "matrix" ? "matrix" : "cards";
+      document
+        .querySelectorAll('#umFs [data-um="view"]')
+        .forEach((b) => b.classList.toggle("on", b.dataset.v === umState.view));
+      renderUserMgmtList();
+    } else if (k === "utoggle") {
+      window
+        .ptfiApiFetch(`/api/users/${encodeURIComponent(el.dataset.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ active: el.dataset.v === "1" }),
+        })
+        .then(() => {
+          toast("Status akun diperbarui");
+          openUserMgmtModal();
+        })
+        .catch((err) => toast(err.message));
+    } else if (k === "uresetpw") {
+      const pw = prompt(
+        "Kata sandi baru untuk " + el.dataset.id + " (min. 8 karakter):",
+      );
+      if (!pw) return;
+      window
+        .ptfiApiFetch(`/api/users/${encodeURIComponent(el.dataset.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ password: pw }),
+        })
+        .then(() => toast("Kata sandi berhasil direset"))
+        .catch((err) => toast(err.message));
+    }
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !$("umFs")) return;
+    if (umState.create) umSetDrawer(false);
+    else closeUserMgmt();
+  });
+
+  async function openUserMgmtModal() {
+    if (!CURRENT_USER || CURRENT_USER.user !== "mine.director") {
+      toast(
+        "Hanya Mine Operations Director yang dapat mengakses Manajemen Pengguna",
+      );
+      return;
+    }
+    try {
+      const data = await window.ptfiApiFetch("/api/users");
+      const list = data.users || [];
+      umState.users = list;
+
+      const pagesAll = typeof PAGES !== "undefined" ? PAGES : [];
+      const total = list.length;
+      const activeN = list.filter((u) => u.active).length;
+      const offN = total - activeN;
+      const fullN = list.filter(
+        (u) => (u.pages || []).length >= pagesAll.length,
+      ).length;
+
+      const stats = [
+        ["Total Akun", total, "b", "users"],
+        ["Akun Aktif", activeN, "g", "shield"],
+        ["Nonaktif", offN, "r", "lock"],
+        ["Akses Penuh", fullN, "p", "scan"],
+      ]
+        .map(
+          (s, i) =>
+            `<div class="um-stat" style="--d:${i}"><span class="um-ic ${s[2]}">${I(s[3])}</span><div><b>${s[1]}</b><small>${s[0]}</small></div></div>`,
+        )
+        .join("");
+
+      const seg = [
+        ["ALL", "Semua", total],
+        ["ACTIVE", "Aktif", activeN],
+        ["OFF", "Nonaktif", offN],
+      ]
+        .map(
+          ([k, l, n]) =>
+            `<button type="button" class="${umState.st === k ? "on" : ""}" data-um="filt" data-v="${k}">${l}<em>${n}</em></button>`,
+        )
+        .join("");
+
+      const tabs = [
+        ["cards", "Daftar Akun"],
+        ["matrix", "Matriks Akses"],
+      ]
+        .map(
+          ([k, l]) =>
+            `<button type="button" class="${umState.view === k ? "on" : ""}" data-um="view" data-v="${k}">${l}</button>`,
+        )
+        .join("");
+
+      const pagePicks = pagesAll
+        .map(
+          (p) =>
+            `<label class="um-pick"><input type="checkbox" name="nuPage" value="${E(p[0])}" ${p[0] === "production" ? "checked" : ""}/><span>${E(p[2])}</span></label>`,
+        )
+        .join("");
+      const areaPicks = Object.keys(AREAS)
+        .map(
+          (k) =>
+            `<label class="um-pick"><input type="checkbox" name="nuArea" value="${E(k)}" checked/><span>${E(k)}</span></label>`,
+        )
+        .join("");
+
+      const open = umState.create ? "open" : "";
+      const html = `
+        <header class="umfs-head"><div class="umfs-hin">
+          <div class="umfs-title">
+            <span class="um-ic p">${I("users")}</span>
+            <div><small>Administrasi · RBAC</small><h2>Manajemen Pengguna &amp; RBAC</h2></div>
+          </div>
+          <div class="umfs-hact">
+            <button type="button" class="um-add ${open ? "on" : ""}" id="umAddBtn" data-um="new"><i>+</i>Akun Baru</button>
+            <button type="button" class="umfs-x" data-um="close" aria-label="Tutup layar penuh">Tutup<kbd>Esc</kbd></button>
+          </div>
+        </div></header>
+
+        <main class="umfs-main"><div class="umfs-inner">
+          <div class="um-stats">${stats}</div>
+          <div class="umfs-toolbar">
+            <div class="um-seg umfs-tabs">${tabs}</div>
+            <label class="um-search">${I("search")}<input id="umSearch" type="search" autocomplete="off" placeholder="Cari nama, username, ID, atau jabatan…" value="${E(umState.q)}" /></label>
+            <div class="um-seg">${seg}</div>
+          </div>
+          <div id="umBody" class="umfs-body">${umBodyHTML()}</div>
+        </div></main>
+
+        <div class="umfs-scrim ${open}" id="umScrim" data-um="closedrawer"></div>
+        <aside class="umfs-drawer ${open}" id="umDrawer" aria-label="Tambah akun operator">
+          <form id="newUserForm" class="umfs-form">
+            <div class="umfs-dh">
+              <div><b>Tambah Akun Operator</b><small>Tentukan identitas, modul, dan area yang boleh diakses.</small></div>
+              <button type="button" class="umfs-x ic" data-um="closedrawer" aria-label="Tutup panel">×</button>
+            </div>
+            <div class="umfs-db">
+              <div class="um-fields">
+                <label>ID Karyawan<input id="nuEmp" required placeholder="FI-240901" autocomplete="off" /></label>
+                <label>Username<input id="nuUser" required placeholder="ops.malam" autocomplete="off" /></label>
+                <label>Nama Lengkap<input id="nuName" required placeholder="B. Santoso" autocomplete="off" /></label>
+                <label>Jabatan / Role<input id="nuRole" required value="Shift Supervisor" autocomplete="off" /></label>
+                <label>Kata Sandi Awal<input id="nuPass" type="password" minlength="8" required placeholder="Min. 8 karakter" autocomplete="new-password" /></label>
+              </div>
+              <div class="um-perm"><span class="um-lbl">Modul yang diizinkan</span><div class="um-pickrow">${pagePicks}</div></div>
+              <div class="um-perm"><span class="um-lbl">Area yang diizinkan</span><div class="um-pickrow">${areaPicks}</div></div>
+            </div>
+            <div class="umfs-df">
+              <button type="button" class="btn l" data-um="closedrawer">Batal</button>
+              <button type="submit" class="btn">Buat Akun</button>
+            </div>
+          </form>
+        </aside>`;
+
+      let ov = $("umFs");
+      if (!ov) {
+        ov = document.createElement("div");
+        ov.id = "umFs";
+        ov.className = "umfs enter";
+        ov.setAttribute("role", "dialog");
+        ov.setAttribute("aria-modal", "true");
+        ov.setAttribute("aria-label", "Manajemen Pengguna & RBAC");
+        ov.addEventListener("click", umHandleClick);
+        document.body.appendChild(ov);
+        document.body.style.overflow = "hidden";
+        setTimeout(() => ov.classList.remove("enter"), 500);
+      }
+      const keepScroll = ov.querySelector(".umfs-main")?.scrollTop || 0;
+      ov.innerHTML = html;
+      const mainEl = ov.querySelector(".umfs-main");
+      if (mainEl) mainEl.scrollTop = keepScroll;
+    } catch (err) {
+      toast(err.message || "Gagal memuat pengguna");
+    }
+  }
+
+  /* ---------- Live Animated CCTV Renderer + Stream URL Config ---------- */
+  camHTML = function () {
+    const feeds = (window.PTFI_DOMAIN.cctvFeeds || []).filter(
+      (f) => camAreaFilter === "ALL" || f.area === camAreaFilter,
+    );
+    const chips = ["ALL", "GBC", "DMLZ", "BGS"]
+      .map(
+        (k) =>
+          `<button class="dm-btn ${camAreaFilter === k ? "pri" : ""}" data-a="camfilt" data-v="${k}">${k === "ALL" ? "Semua Area" : k}</button>`,
+      )
+      .join("");
+    const cards = (
+      feeds.length
+        ? feeds
+        : [
+            {
+              id: "CAM-GBC-03",
+              area: "GBC",
+              name: "GBC Extraction Level · CAM-03",
+              spec: "1080p60 · H.265 · Telemetry Feed",
+              mode: "optical",
+              target: "LHD-GBC-01",
+              streamUrl: "",
+            },
+          ]
+    )
+      .map(
+        (f) => `<div class="cam-live-box">
+          ${
+            f.streamUrl
+              ? `<img src="${E(f.streamUrl)}" alt="${E(f.name)}" onerror="this.style.display='none';this.nextElementSibling.style.display='block'" /><canvas class="pt-cam-cv" data-cam="${E(f.id)}" data-mode="${E(f.mode)}" data-target="${E(f.target)}" width="480" height="270" style="display:none"></canvas>`
+              : `<canvas class="pt-cam-cv" data-cam="${E(f.id)}" data-mode="${E(f.mode)}" data-target="${E(f.target)}" width="480" height="270"></canvas>`
+          }
+          <div class="cam-bar">
+            <span><b>${E(f.name)}</b><br><small style="opacity:.75">${E(f.spec)}</small></span>
+            <span style="display:flex;gap:5px">
+              <button class="dm-btn" data-a="camsnap" data-id="${E(f.id)}">Snapshot</button>
+              <button class="dm-btn" data-a="camurl" data-id="${E(f.id)}">Stream URL</button>
+            </span>
+          </div>
+        </div>`,
+      )
+      .join("");
+    setTimeout(startCamLoop, 40);
+    return `<div class="cam-ctl">${chips}<span style="margin-left:auto;font-size:12px;color:var(--mut)">Feed telemetri real-time & dukungan RTSP/MJPEG proxy</span></div><div class="cams">${cards}</div>`;
+  };
+
+  function startCamLoop() {
+    clearInterval(camAnimTimer);
+    let t = 0;
+    const draw = () => {
+      const cvs = document.querySelectorAll("canvas.pt-cam-cv");
+      if (!cvs.length) {
+        clearInterval(camAnimTimer);
+        return;
+      }
+      t += 0.12;
+      cvs.forEach((cv, idx) => {
+        if (cv.style.display === "none") return;
+        const ctx2 = cv.getContext("2d");
+        const W = cv.width,
+          H = cv.height;
+        const mode = cv.dataset.mode || "optical";
+        ctx2.fillStyle = mode === "thermal" ? "#1c0e24" : "#0e1411";
+        ctx2.fillRect(0, 0, W, H);
+        // Tunnel perspective ribs
+        ctx2.strokeStyle =
+          mode === "thermal"
+            ? "rgba(255,140,60,0.28)"
+            : "rgba(120,180,140,0.22)";
+        ctx2.lineWidth = 1.5;
+        for (let r = 0; r < 6; r++) {
+          const inset = 22 + r * 30;
+          ctx2.strokeRect(inset, inset * 0.55, W - inset * 2, H - inset * 1.1);
+        }
+        // Moving haulage vehicle / beacon
+        const mx = 150 + Math.sin(t + idx * 1.3) * 75;
+        const my = 155 + Math.cos(t * 0.7 + idx) * 8;
+        ctx2.fillStyle =
+          mode === "thermal" ? "rgba(255,95,40,0.75)" : "rgba(251,176,59,0.22)";
+        ctx2.beginPath();
+        ctx2.ellipse(mx + 38, my + 16, 65, 22, 0, 0, Math.PI * 2);
+        ctx2.fill();
+        ctx2.fillStyle = mode === "thermal" ? "#ffd042" : "#fbb03b";
+        ctx2.fillRect(mx, my, 76, 30);
+        // Bounding detection box
+        ctx2.strokeStyle = mode === "wetmuck" ? "#5ccbfa" : "#43a047";
+        ctx2.lineWidth = 2;
+        ctx2.strokeRect(mx - 6, my - 6, 88, 42);
+        ctx2.font = "11px monospace";
+        ctx2.fillStyle = "#43a047";
+        ctx2.fillText(`${cv.dataset.target} · TRACKING`, mx - 4, my - 10);
+        // HUD overlay
+        ctx2.fillStyle = "rgba(255,255,255,0.88)";
+        ctx2.fillText(
+          `● LIVE  ${cv.dataset.cam}  ${new Date().toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta" })} WIB`,
+          12,
+          20,
+        );
+        if (mode === "wetmuck") {
+          ctx2.fillStyle = "#5ccbfa";
+          ctx2.fillText("MOISTURE SENSOR: 18.4% · MINEGEM REMOTE", 12, H - 12);
+        }
+      });
+    };
+    draw();
+    camAnimTimer = setInterval(draw, 120);
+  }
+
+  /* ---------- Hook `act()` and Form Submissions ---------- */
+  const _actPrev = act;
+  act = function (a, d, e) {
+    if (S.menu === "hrmore" && a !== "menu") {
+      S.menu = null;
+      renderTop();
+    }
+    if (a === "sound") {
+      sirenEnabled = !sirenEnabled;
+      SV(SOUND_KEY, sirenEnabled);
+      if (sirenEnabled) playCritChime();
+      toast(
+        sirenEnabled
+          ? "Sirene alarm kritis diaktifkan"
+          : "Sirene alarm dibisukan",
+      );
+      renderTop();
+      return;
+    }
+    if (a === "rocfilt") {
+      rocFilter.prio = d.v || "ALL";
+      openBroadcastModal();
+      return;
+    }
+    if (a === "rocarea") {
+      rocDraft.area = d.v || "ALL";
+      const inp = $("bcArea");
+      if (inp) inp.value = rocDraft.area;
+      document
+        .querySelectorAll('[data-a="rocarea"]')
+        .forEach((b) =>
+          b.classList.toggle("on", b.dataset.v === rocDraft.area),
+        );
+      return;
+    }
+    if (a === "rocprio") {
+      rocDraft.prio = d.v || "info";
+      const inp = $("bcPrio");
+      if (inp) inp.value = rocDraft.prio;
+      document
+        .querySelectorAll('[data-a="rocprio"]')
+        .forEach((b) =>
+          b.classList.toggle("on", b.dataset.v === rocDraft.prio),
+        );
+      return;
+    }
+    if (a === "roctpl") {
+      const tpl = ROC_TEMPLATES[+d.id];
+      if (tpl) {
+        rocDraft.area = tpl.area;
+        rocDraft.prio = tpl.prio;
+        rocDraft.msg = tpl.text;
+        const ai = $("bcArea");
+        const pi = $("bcPrio");
+        const mi = $("bcMsg");
+        const cnt = $("bcCount");
+        if (ai) ai.value = tpl.area;
+        if (pi) pi.value = tpl.prio;
+        if (mi) {
+          mi.value = tpl.text;
+          mi.focus();
+        }
+        if (cnt) cnt.textContent = `${tpl.text.length}/320`;
+        document
+          .querySelectorAll('[data-a="rocarea"]')
+          .forEach((b) => b.classList.toggle("on", b.dataset.v === tpl.area));
+        document
+          .querySelectorAll('[data-a="rocprio"]')
+          .forEach((b) => b.classList.toggle("on", b.dataset.v === tpl.prio));
+      }
+      return;
+    }
+    if (a === "roccopy") {
+      const msgs = (window.PTFI_DOMAIN.broadcasts || []).filter(
+        (m) =>
+          (rocFilter.prio === "ALL" || m.priority === rocFilter.prio) &&
+          (rocFilter.area === "ALL" || m.area === rocFilter.area),
+      );
+      const item = msgs[+d.id];
+      if (item) {
+        try {
+          navigator.clipboard.writeText(
+            `[${item.area}] ${item.sender}: ${item.message}`,
+          );
+        } catch {}
+        toast("Instruksi siaran disalin");
+      }
+      return;
+    }
+    if (a === "rocreply") {
+      rocDraft.area = d.v || "ALL";
+      const ai = $("bcArea");
+      if (ai) ai.value = rocDraft.area;
+      document
+        .querySelectorAll('[data-a="rocarea"]')
+        .forEach((b) =>
+          b.classList.toggle("on", b.dataset.v === rocDraft.area),
+        );
+      $("bcMsg")?.focus();
+      toast(
+        `Target balasan diset ke ${rocDraft.area === "ALL" ? "Semua Area" : rocDraft.area}`,
+      );
+      return;
+    }
+    if (a === "lockscreen") {
+      S.menu = null;
+      S.modal = null;
+      renderModal();
+      showLockOverlay();
+      return;
+    }
+    if (a === "broadcast") {
+      openBroadcastModal();
+      return;
+    }
+    if (a === "chgpass") {
+      openChangePassModal();
+      return;
+    }
+    if (a === "regbio") {
+      registerServerPasskey();
+      return;
+    }
+    if (a === "usermgmt") {
+      umState.q = "";
+      umState.st = "ALL";
+      umState.view = "cards";
+      umState.create = false;
+      S.menu = null;
+      S.modal = null;
+      renderModal();
+      openUserMgmtModal();
+      return;
+    }
+    if (a === "millport") {
+      openMillPortModal();
+      return;
+    }
+    if (a === "wo") {
+      openWorkOrdersModal(d.id || "");
+      return;
+    }
+    if (a === "newinc") {
+      openNewIncidentModal();
+      return;
+    }
+    if (a === "newblast") {
+      openNewBlastModal();
+      return;
+    }
+    if (a === "uact" && d.v === "assign") {
+      openBlockAssignModal(d.id);
+      return;
+    }
+    if (a === "uact" && d.v === "route") {
+      openRoutePickerModal(d.id);
+      return;
+    }
+    if (a === "pickblk") {
+      const reason = ($("assignReason")?.value || "").trim();
+      if (!reason) {
+        toast("Alasan pengalihan wajib diisi untuk audit");
+        return;
+      }
+      const prev =
+        S.assign[d.id] || fleet().find((u) => u.id === d.id)?.blk || "-";
+      S.assign[d.id] = d.v;
+      saveOpsState();
+      S.modal = null;
+      sendOpAction({
+        kind: "assign",
+        area: S.area,
+        id: d.id,
+        prev,
+        value: d.v,
+        reason,
+      }).catch((err) => toast(err.message));
+      toast(`${d.id} dialihkan ke blok ${d.v}`);
+      renderAll();
+      return;
+    }
+    if (a === "pickroute") {
+      const reason = (
+        $("routeReason")?.value || "Penyesuaian rute dispatch"
+      ).trim();
+      S.routeAlt = S.routeAlt || {};
+      if (d.v) S.routeAlt[d.id] = d.v;
+      else delete S.routeAlt[d.id];
+      SV("ptfi_route_v1", S.routeAlt);
+      S.modal = null;
+      sendOpAction({
+        kind: "route",
+        area: S.area,
+        id: d.id,
+        value: d.v || false,
+        reason,
+      }).catch((err) => toast(err.message));
+      toast(`Rute ${d.id} diperbarui`);
+      renderAll();
+      return;
+    }
+    if (a === "camfilt") {
+      camAreaFilter = d.v;
+      S.modal = null;
+      openModal("cctv", "Remote Operations & CCTV", camHTML());
+      return;
+    }
+    if (a === "camsnap") {
+      const cv = document.querySelector(`canvas.pt-cam-cv[data-cam="${d.id}"]`);
+      if (cv) {
+        const link = document.createElement("a");
+        link.href = cv.toDataURL("image/png");
+        link.download = `${d.id}-${Date.now()}.png`;
+        link.click();
+        toast("Snapshot " + d.id + " diunduh");
+      }
+      return;
+    }
+    if (a === "camurl") {
+      const cur =
+        (window.PTFI_DOMAIN.cctvFeeds.find((f) => f.id === d.id) || {})
+          .streamUrl || "";
+      const url = prompt(
+        "Masukkan URL stream MJPEG/HLS/Image (kosongkan untuk feed telemetri):",
+        cur,
+      );
+      if (url === null) return;
+      window
+        .ptfiApiFetch("/api/cctv/config", {
+          method: "POST",
+          body: JSON.stringify({ camId: d.id, streamUrl: url }),
+        })
+        .then((res) => {
+          window.PTFI_DOMAIN.cctvFeeds = res.feeds || [];
+          S.modal = null;
+          openModal("cctv", "Remote Operations & CCTV", camHTML());
+        })
+        .catch((err) => toast(err.message));
+      return;
+    }
+    if (a === "pstat") {
+      window
+        .ptfiApiFetch(`/api/personnel/${encodeURIComponent(d.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: d.v }),
+        })
+        .then((res) => {
+          window.PTFI_DOMAIN.personnel = res.personnel || [];
+          toast("Status personel diperbarui");
+          renderRight();
+        })
+        .catch((err) => toast(err.message));
+      return;
+    }
+    if (a === "wost") {
+      window
+        .ptfiApiFetch(`/api/work-orders/${encodeURIComponent(d.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: d.v }),
+        })
+        .then((res) => {
+          window.PTFI_DOMAIN.workOrders = res.workOrders || [];
+          if (res.ops) applyServerOps(res.ops);
+          toast("Work Order diperbarui");
+          openWorkOrdersModal();
+          renderAll();
+        })
+        .catch((err) => toast(err.message));
+      return;
+    }
+    if (a === "blastnext") {
+      window
+        .ptfiApiFetch(`/api/blasts/${encodeURIComponent(d.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: d.v }),
+        })
+        .then((res) => {
+          window.PTFI_DOMAIN.blasts = res.blasts || [];
+          toast("Status peledakan → " + d.v);
+          renderRight();
+        })
+        .catch((err) => toast(err.message));
+      return;
+    }
+    if (a === "incclose") {
+      window
+        .ptfiApiFetch(`/api/incidents/${encodeURIComponent(d.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: "closed" }),
+        })
+        .then((res) => {
+          window.PTFI_DOMAIN.incidents = res.incidents || [];
+          toast("Insiden ditutup");
+          renderRight();
+        })
+        .catch((err) => toast(err.message));
+      return;
+    }
+    if (a === "utoggle") {
+      window
+        .ptfiApiFetch(`/api/users/${encodeURIComponent(d.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ active: d.v === "1" }),
+        })
+        .then(() => {
+          toast("Status akun diperbarui");
+          openUserMgmtModal();
+        })
+        .catch((err) => toast(err.message));
+      return;
+    }
+    if (a === "uresetpw") {
+      const pw = prompt(
+        "Kata sandi baru untuk " + d.id + " (min. 8 karakter):",
+      );
+      if (!pw) return;
+      window
+        .ptfiApiFetch(`/api/users/${encodeURIComponent(d.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ password: pw }),
+        })
+        .then(() => toast("Kata sandi berhasil direset"))
+        .catch((err) => toast(err.message));
+      return;
+    }
+
+    // Intercept server sync for existing core actions
+    const beforeFlags = JSON.stringify(S.flags);
+    const beforeUnitSt = JSON.stringify(S.unitSt);
+    const beforeLocked = JSON.stringify(S.locked);
+    const beforeMute = JSON.stringify(S.mute);
+
+    _actPrev(a, d, e);
+
+    if (a === "setflag" && JSON.stringify(S.flags) !== beforeFlags) {
+      sendOpAction({
+        kind: "setflag",
+        area: S.area,
+        id: d.id,
+        value: d.v,
+        timeStr: hh(S.t),
+      }).catch(() => {});
+    } else if (a === "unitst" && JSON.stringify(S.unitSt) !== beforeUnitSt) {
+      sendOpAction({
+        kind: "unitst",
+        area: S.area,
+        id: d.id,
+        value: d.v,
+        timeStr: hh(S.t),
+      }).catch(() => {});
+    } else if (
+      a === "uact" &&
+      d.v === "lock" &&
+      JSON.stringify(S.locked) !== beforeLocked
+    ) {
+      sendOpAction({
+        kind: "lock",
+        area: S.area,
+        id: d.id,
+        value: Boolean(S.locked[d.id]),
+      }).catch(() => {});
+    } else if (
+      a === "uact" &&
+      (d.v === "flag" || d.v === "reset") &&
+      JSON.stringify(S.unitSt) !== beforeUnitSt
+    ) {
+      sendOpAction({
+        kind: "unitst",
+        area: S.area,
+        id: d.id,
+        value: S.unitSt[d.id] || "",
+      }).catch(() => {});
+    } else if (a === "mute" && JSON.stringify(S.mute) !== beforeMute) {
+      const k = S.area + d.v;
+      sendOpAction({
+        kind: "mute",
+        area: S.area,
+        key: k,
+        value: Boolean(S.mute[k]),
+      }).catch(() => {});
+    } else if (a === "readall") {
+      sendOpAction({ kind: "readall", area: S.area }).catch(() => {});
+    } else if (a === "alack") {
+      sendOpAction({ kind: "alarm_ack", area: S.area, id: d.id }).catch(
+        () => {},
+      );
+    } else if (a === "resetdb") {
+      sendOpAction({ kind: "resetdb", area: S.area }).catch(() => {});
+    }
+  };
+
+  /* ---------- Global Form & Filter Listeners ---------- */
+  document.addEventListener("input", (e) => {
+    if (e.target.id === "pFiltQ") {
+      personnelFilter.q = e.target.value;
+      renderPersonnelRight();
+      const inp = $("pFiltQ");
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
+    }
+    if (e.target.id === "umSearch") {
+      umState.q = e.target.value;
+      renderUserMgmtList();
+    }
+    if (e.target.id === "bcMsg") {
+      rocDraft.msg = e.target.value;
+      const cnt = $("bcCount");
+      if (cnt) cnt.textContent = `${e.target.value.length}/320`;
+    }
+  });
+  document.addEventListener("change", (e) => {
+    if (e.target.id === "rocFiltArea") {
+      rocFilter.area = e.target.value;
+      openBroadcastModal();
+    }
+    if (e.target.id === "pFiltBlk") {
+      personnelFilter.blk = e.target.value;
+      renderPersonnelRight();
+    }
+    if (e.target.id === "pFiltSt") {
+      personnelFilter.st = e.target.value;
+      renderPersonnelRight();
+    }
+    if (e.target.id === "idleMinSel") {
+      SV(IDLE_MIN_KEY, +e.target.value);
+      resetIdleTimer();
+      toast(`Auto-lock terminal disetel ke ${e.target.value} menit`);
+    }
+    if (e.target.dataset && e.target.dataset.asg !== undefined) {
+      sendOpAction({
+        kind: "alarm_assign",
+        area: S.area,
+        id: e.target.dataset.asg,
+        value: e.target.value,
+      }).catch(() => {});
+    }
+    if (e.target.dataset && e.target.dataset.th) {
+      sendOpAction({
+        kind: "thresholds",
+        area: S.area,
+        key: e.target.dataset.th,
+        value: +e.target.value,
+      }).catch(() => {});
+    }
+    if (e.target.dataset && e.target.dataset.chk !== undefined) {
+      setTimeout(() => {
+        const key = `${S.area}:${S.day}:${S.shift}`;
+        sendOpAction({
+          kind: "handover",
+          area: S.area,
+          key,
+          note: S.rnote || "",
+          chk: S.rchk || {},
+        }).catch(() => {});
+      }, 20);
+    }
+  });
+  let hoSaveTimer = null;
+  document.addEventListener("input", (e) => {
+    if (e.target.id === "rnote") {
+      clearTimeout(hoSaveTimer);
+      hoSaveTimer = setTimeout(() => {
+        const key = `${S.area}:${S.day}:${S.shift}`;
+        sendOpAction({
+          kind: "handover",
+          area: S.area,
+          key,
+          note: S.rnote || "",
+          chk: S.rchk || {},
+        }).catch(() => {});
+      }, 600);
+    }
+  });
+  document.addEventListener("click", (e) => {
+    const aprBtn = e.target.closest && e.target.closest('[data-a="apr"]');
+    if (aprBtn) {
+      setTimeout(() => {
+        const all = LS("ptfi_approval_v1", {});
+        const key = `${S.area}:${S.day}`;
+        if (all[key]) {
+          sendOpAction({
+            kind: "approval",
+            area: S.area,
+            key,
+            record: all[key],
+          }).catch(() => {});
+        }
+      }, 150);
+    }
+  });
+
+  document.addEventListener("submit", async (e) => {
+    const f = e.target;
+    if (f.id === "woForm") {
+      e.preventDefault();
+      try {
+        const res = await window.ptfiApiFetch("/api/work-orders", {
+          method: "POST",
+          body: JSON.stringify({
+            unitId: $("woUnit").value,
+            area: S.area,
+            woType: $("woType").value,
+            priority: $("woPrio").value,
+            etaHours: +$("woEta").value,
+            title: $("woTitle").value,
+            parts: $("woParts").value,
+            technician: $("woTech").value,
+          }),
+        });
+        window.PTFI_DOMAIN.workOrders = res.workOrders || [];
+        toast("Work Order dibuat: " + res.id);
+        openWorkOrdersModal();
+        renderAll();
+      } catch (err) {
+        toast(err.message);
+      }
+    } else if (f.id === "incForm") {
+      e.preventDefault();
+      try {
+        const res = await window.ptfiApiFetch("/api/incidents", {
+          method: "POST",
+          body: JSON.stringify({
+            area: S.area,
+            dayNum: S.day,
+            shiftType: S.shift,
+            category: $("incCat").value,
+            severity: $("incSev").value,
+            blockId: $("incBlk").value,
+            tarpLevel: +$("incTarp").value,
+            title: $("incTitle").value,
+            description: $("incDesc").value,
+          }),
+        });
+        window.PTFI_DOMAIN.incidents = res.incidents || [];
+        S.modal = null;
+        toast("Insiden dicatat: " + res.id);
+        renderAll();
+      } catch (err) {
+        toast(err.message);
+      }
+    } else if (f.id === "blastForm") {
+      e.preventDefault();
+      try {
+        const res = await window.ptfiApiFetch("/api/blasts", {
+          method: "POST",
+          body: JSON.stringify({
+            area: S.area,
+            blockId: $("blBlk").value,
+            scheduledTime: $("blTime").value,
+            clearanceM: +$("blRad").value,
+            holes: +$("blHoles").value,
+            chargeKg: +$("blKg").value,
+          }),
+        });
+        window.PTFI_DOMAIN.blasts = res.blasts || [];
+        S.modal = null;
+        toast("Jadwal blasting disimpan");
+        renderAll();
+      } catch (err) {
+        toast(err.message);
+      }
+    } else if (f.id === "bcForm") {
+      e.preventDefault();
+      try {
+        const res = await window.ptfiApiFetch("/api/broadcasts", {
+          method: "POST",
+          body: JSON.stringify({
+            area: $("bcArea").value,
+            priority: $("bcPrio").value,
+            message: $("bcMsg").value,
+          }),
+        });
+        window.PTFI_DOMAIN.broadcasts = res.broadcasts || [];
+        rocDraft.msg = "";
+        toast("Siaran dikirim");
+        openBroadcastModal();
+      } catch (err) {
+        toast(err.message);
+      }
+    } else if (f.id === "chgPassForm") {
+      e.preventDefault();
+      if ($("cpNew").value !== $("cpConf").value) {
+        toast("Konfirmasi kata sandi tidak cocok");
+        return;
+      }
+      try {
+        await window.ptfiApiFetch("/api/auth/change-password", {
+          method: "POST",
+          body: JSON.stringify({
+            currentPassword: $("cpCur").value,
+            newPassword: $("cpNew").value,
+          }),
+        });
+        S.modal = null;
+        toast("Kata sandi berhasil diperbarui");
+        renderAll();
+      } catch (err) {
+        toast(err.message);
+      }
+    } else if (f.id === "newUserForm") {
+      e.preventDefault();
+      const pages = [...f.querySelectorAll('input[name="nuPage"]:checked')].map(
+        (x) => x.value,
+      );
+      const areas = [...f.querySelectorAll('input[name="nuArea"]:checked')].map(
+        (x) => x.value,
+      );
+      if (!pages.length) {
+        toast("Pilih minimal satu modul untuk akun ini");
+        return;
+      }
+      if (!areas.length) {
+        toast("Pilih minimal satu area untuk akun ini");
+        return;
+      }
+      try {
+        await window.ptfiApiFetch("/api/users", {
+          method: "POST",
+          body: JSON.stringify({
+            empId: $("nuEmp").value,
+            user: $("nuUser").value,
+            name: $("nuName").value,
+            role: $("nuRole").value,
+            password: $("nuPass").value,
+            pages,
+            areas,
+          }),
+        });
+        umState.create = false;
+        toast("Akun baru ditambahkan");
+        openUserMgmtModal();
+      } catch (err) {
+        toast(err.message);
+      }
+    }
+  });
+
+  if (CURRENT_USER) {
+    window.ptfiOnEnter(CURRENT_USER, true);
+  }
+})();

@@ -1,0 +1,15 @@
+{
+  "name": "ptfi-mine-operations-dashboard",
+  "version": "2.0.0",
+  "description": "PT Freeport Indonesia — Underground Mine Operations Control Dashboard & Telemetry Backend",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --no-warnings server.js",
+    "dev": "node --no-warnings server.js",
+    "test": "node --no-warnings --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "private": true
+}
