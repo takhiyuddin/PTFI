@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: ptfi-mine-operations
+    runtime: docker
+    plan: starter
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 3000
+    disk:
+      name: ptfi-data
+      mountPath: /app/data
+      sizeGB: 1
