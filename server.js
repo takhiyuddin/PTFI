@@ -21,6 +21,29 @@ const {
   verifyRegistrationResponse,
   verifyAssertionResponse,
 } = require("./lib/webauthn");
+const {
+  checkRateLimit,
+  resetRateLimit,
+  getClientIp,
+  applySecurityHeaders,
+  getNotifyConfig,
+  saveNotifyConfig,
+  publicNotifyConfig,
+  dispatchExternalNotification,
+  listNotificationDeliveries,
+  getOrCreateIngestKey,
+  rotateIngestKey,
+  ingestTelemetryPacket,
+  listTelemetryIngest,
+  saveAttachment,
+  listAttachments,
+  getAttachmentById,
+  deleteAttachmentById,
+  buildShiftHandoverCsv,
+  createSqliteBackup,
+  listSqliteBackups,
+  resolveBackupPath,
+} = require("./lib/ops-extensions");
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || (process.env.PORT ? "0.0.0.0" : "127.0.0.1");
@@ -503,6 +526,19 @@ async function handleApi(req, res, url) {
     const uVal = String(body.username || "")
       .trim()
       .toLowerCase();
+    const ip = getClientIp(req);
+    const rlKey = `login:${ip}:${uVal || "any"}`;
+    const rl = checkRateLimit(rlKey, 10, 5 * 60 * 1000);
+    if (!rl.allowed) {
+      return sendJson(
+        res,
+        429,
+        {
+          error: `Terlalu banyak percobaan login. Coba lagi dalam ${rl.retryAfterSec} detik.`,
+        },
+        { "Retry-After": String(rl.retryAfterSec) },
+      );
+    }
     const pVal = String(body.password || "");
     const row = db
       .prepare(
@@ -527,6 +563,7 @@ async function handleApi(req, res, url) {
       });
     }
 
+    resetRateLimit(rlKey);
     const sess = createSession(row.username, req.socket.remoteAddress || "");
     const user = publicUser(row);
     appendAudit({
@@ -634,6 +671,30 @@ async function handleApi(req, res, url) {
       );
     } catch (err) {
       return sendJson(res, 401, { error: err.message });
+    }
+  }
+
+  // ---- EXTERNAL TELEMETRY INGESTION (API-KEY OR SESSION) ----
+  if (pathname === "/api/telemetry/ingest" && method === "POST") {
+    const apiKey = String(req.headers["x-api-key"] || "").trim();
+    const expectedKey = getOrCreateIngestKey(db);
+    const sessAuth = apiKey ? null : authenticate(req);
+    if (!sessAuth && (!apiKey || apiKey !== expectedKey)) {
+      return sendJson(res, 401, {
+        error: "X-API-Key atau sesi login tidak valid untuk ingest telemetri.",
+      });
+    }
+    const body = await readJsonBody(req);
+    const src = sessAuth
+      ? `operator:${sessAuth.user.user}`
+      : String(body.source || "external-sensor");
+    try {
+      const result = await ingestTelemetryPacket(db, body, src);
+      const personnel = db.prepare("SELECT * FROM personnel_roster ORDER BY area, name").all();
+      broadcastSSE("telemetry_ingest", { result, personnel });
+      return sendJson(res, 201, { ok: true, result });
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message });
     }
   }
 
@@ -1574,6 +1635,14 @@ async function handleApi(req, res, url) {
       .prepare("SELECT * FROM incidents ORDER BY ts DESC LIMIT 100")
       .all();
     broadcastSSE("incidents_update", { incidents, notes: notes.slice(0, 60) });
+    if (Number(body.tarpLevel || 1) >= 3 || String(body.severity || "") === "crit") {
+      dispatchExternalNotification(db, {
+        eventType: "tarp",
+        severity: "urgent",
+        title: `Insiden Kritis (${body.area || "GBC"}): ${body.title}`,
+        message: `TARP ${body.tarpLevel || 1} · ${body.category || "K3"} — ${body.description || body.title}`,
+      }).catch(() => {});
+    }
     return sendJson(res, 201, { ok: true, id, incidents });
   }
   if (pathname.startsWith("/api/incidents/") && method === "PATCH") {
@@ -1635,6 +1704,15 @@ async function handleApi(req, res, url) {
       .prepare("SELECT * FROM broadcasts ORDER BY ts DESC LIMIT 50")
       .all();
     broadcastSSE("broadcast_update", { broadcasts });
+    const bPrio = String(body.priority || "info");
+    if (bPrio === "urgent" || bPrio === "warn") {
+      dispatchExternalNotification(db, {
+        eventType: "broadcast",
+        severity: bPrio === "urgent" ? "urgent" : "warn",
+        title: `ROC Dispatch (${body.area || "ALL"}) — ${user.name}`,
+        message: msg,
+      }).catch(() => {});
+    }
     return sendJson(res, 201, { ok: true, broadcasts });
   }
 
@@ -1711,10 +1789,188 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ok: true, savedAs: safeName });
   }
 
+  // ---- TELEMETRY INGEST CONSOLE & KEY ROTATION ----
+  if (pathname === "/api/telemetry/ingest" && method === "GET") {
+    const isAdmin = ["mine.director", "it.sec"].includes(user.user) || hasPerm(user, "*");
+    return sendJson(res, 200, {
+      apiKey: isAdmin ? getOrCreateIngestKey(db) : null,
+      logs: listTelemetryIngest(db, url.searchParams.get("limit") || 25),
+    });
+  }
+  if (pathname === "/api/telemetry/key/rotate" && method === "POST") {
+    if (!["mine.director", "it.sec"].includes(user.user) && !hasPerm(user, "*")) {
+      return sendJson(res, 403, { error: "Hanya admin/direktur yang dapat merotasi API key." });
+    }
+    const apiKey = rotateIngestKey(db);
+    appendAudit({
+      username: user.user,
+      name: user.name,
+      role: user.role,
+      area: "ALL",
+      obj: "Telemetry API Key",
+      from: "active",
+      to: "rotated",
+      reason: "Rotasi kunci konektor sensor eksternal",
+    });
+    return sendJson(res, 200, { ok: true, apiKey });
+  }
+
+  // ---- FIELD PHOTO & DOCUMENT ATTACHMENTS ----
+  if (pathname === "/api/attachments" && method === "GET") {
+    const et = url.searchParams.get("entity_type") || "";
+    const eid = url.searchParams.get("entity_id") || "";
+    return sendJson(res, 200, { attachments: listAttachments(db, et, eid) });
+  }
+  if (pathname === "/api/attachments" && method === "POST") {
+    const body = await readJsonBody(req, 4 * 1024 * 1024);
+    try {
+      const att = saveAttachment(db, {
+        entityType: body.entityType,
+        entityId: body.entityId,
+        filename: body.filename,
+        mimeType: body.mimeType,
+        dataBase64: body.dataBase64,
+        uploadedBy: user.name,
+      });
+      appendAudit({
+        username: user.user,
+        name: user.name,
+        role: user.role,
+        area: "ALL",
+        obj: `Lampiran ${att.entityType}:${att.entityId}`,
+        from: "-",
+        to: att.filename,
+        reason: `Unggah bukti (${Math.round(att.sizeBytes / 1024)} KB)`,
+      });
+      return sendJson(res, 201, { ok: true, attachment: att });
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message });
+    }
+  }
+  if (pathname.startsWith("/api/attachments/") && pathname.endsWith("/download") && method === "GET") {
+    const id = decodeURIComponent(
+      pathname.slice("/api/attachments/".length, -"/download".length),
+    );
+    const row = getAttachmentById(db, id);
+    if (!row) return sendJson(res, 404, { error: "Lampiran tidak ditemukan." });
+    const buf = Buffer.from(row.data_b64, "base64");
+    res.writeHead(200, {
+      "Content-Type": row.mime_type,
+      "Content-Disposition": `inline; filename="${row.filename}"`,
+      "Content-Length": buf.length,
+      "Cache-Control": "private, max-age=300",
+    });
+    res.end(buf);
+    return;
+  }
+  if (pathname.startsWith("/api/attachments/") && method === "DELETE") {
+    const id = decodeURIComponent(pathname.slice("/api/attachments/".length));
+    deleteAttachmentById(db, id);
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // ---- EXTERNAL NOTIFICATIONS ----
+  if (pathname === "/api/notifications/config" && method === "GET") {
+    return sendJson(res, 200, {
+      config: publicNotifyConfig(getNotifyConfig(db)),
+      deliveries: listNotificationDeliveries(db, 25),
+    });
+  }
+  if (pathname === "/api/notifications/config" && method === "POST") {
+    if (!["mine.director", "it.sec", "ug.safety"].includes(user.user) && !hasPerm(user, "*")) {
+      return sendJson(res, 403, { error: "Tidak berizin mengubah konfigurasi notifikasi." });
+    }
+    const body = await readJsonBody(req);
+    const saved = saveNotifyConfig(db, body);
+    appendAudit({
+      username: user.user,
+      name: user.name,
+      role: user.role,
+      area: "ALL",
+      obj: "Notifikasi Eksternal",
+      from: "-",
+      to: saved.enabled ? "aktif" : "nonaktif",
+      reason: "Pembaruan kanal webhook/Telegram",
+    });
+    return sendJson(res, 200, { ok: true, config: publicNotifyConfig(saved) });
+  }
+  if (pathname === "/api/notifications/test" && method === "POST") {
+    const resTest = await dispatchExternalNotification(db, {
+      eventType: "broadcast",
+      severity: "warn",
+      title: `Uji Notifikasi PTFI (${user.name})`,
+      message: "Koneksi kanal notifikasi eksternal PT Freeport Indonesia aktif dan terverifikasi.",
+      force: true,
+    });
+    return sendJson(res, 200, {
+      ok: true,
+      result: resTest,
+      deliveries: listNotificationDeliveries(db, 25),
+    });
+  }
+  if (pathname === "/api/notifications/deliveries" && method === "GET") {
+    return sendJson(res, 200, {
+      deliveries: listNotificationDeliveries(db, url.searchParams.get("limit") || 25),
+    });
+  }
+
+  // ---- SHIFT HANDOVER CSV EXPORT & SQLITE BACKUP ----
+  if (pathname === "/api/reports/handover.csv" && method === "GET") {
+    const area = String(url.searchParams.get("area") || "ALL").toUpperCase();
+    const dayNum = Number(url.searchParams.get("day") || 1);
+    const shiftType = String(url.searchParams.get("shift") || "day");
+    const csv = buildShiftHandoverCsv(db, { area, dayNum, shiftType });
+    const fname = `ptfi-handover-${area}-D${dayNum}-${shiftType}.csv`;
+    res.writeHead(200, {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${fname}"`,
+      "Cache-Control": "no-store",
+    });
+    res.end(csv);
+    return;
+  }
+  if (pathname === "/api/backups" && method === "GET") {
+    return sendJson(res, 200, { backups: listSqliteBackups() });
+  }
+  if (pathname === "/api/backups" && method === "POST") {
+    if (!["mine.director", "it.sec"].includes(user.user) && !hasPerm(user, "*")) {
+      return sendJson(res, 403, { error: "Hanya admin/direktur yang dapat membuat backup SQLite." });
+    }
+    const backup = createSqliteBackup(db);
+    appendAudit({
+      username: user.user,
+      name: user.name,
+      role: user.role,
+      area: "ALL",
+      obj: "Backup SQLite",
+      from: "-",
+      to: backup.filename,
+      reason: `Snapshot database (${Math.round(backup.sizeBytes / 1024)} KB)`,
+    });
+    return sendJson(res, 201, { ok: true, backup, backups: listSqliteBackups() });
+  }
+  if (pathname.startsWith("/api/backups/") && method === "GET") {
+    if (!["mine.director", "it.sec"].includes(user.user) && !hasPerm(user, "*")) {
+      return sendJson(res, 403, { error: "Tidak berizin mengunduh backup database." });
+    }
+    const fname = decodeURIComponent(pathname.slice("/api/backups/".length));
+    const full = resolveBackupPath(fname);
+    if (!full) return sendJson(res, 404, { error: "File backup tidak ditemukan." });
+    const buf = fs.readFileSync(full);
+    res.writeHead(200, {
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": `attachment; filename="${path.basename(full)}"`,
+      "Content-Length": buf.length,
+    });
+    res.end(buf);
+    return;
+  }
+
   return sendJson(res, 404, { error: "Endpoint tidak ditemukan." });
 }
 
 const server = http.createServer(async (req, res) => {
+  applySecurityHeaders(res);
   applyCors(req, res);
   if (req.method === "OPTIONS") {
     res.writeHead(204);
@@ -1723,6 +1979,17 @@ const server = http.createServer(async (req, res) => {
   }
 
   const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+  if (url.pathname.startsWith("/api/") && url.pathname !== "/api/telemetry/stream") {
+    const apiRl = checkRateLimit(`api:${getClientIp(req)}`, 240, 60 * 1000);
+    if (!apiRl.allowed) {
+      return sendJson(
+        res,
+        429,
+        { error: "Batas permintaan API tercapai. Coba beberapa saat lagi." },
+        { "Retry-After": String(apiRl.retryAfterSec) },
+      );
+    }
+  }
   try {
     if (url.pathname.startsWith("/api/")) {
       await handleApi(req, res, url);

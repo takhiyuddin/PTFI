@@ -212,7 +212,13 @@
   }
 
   function safeRenderAll() {
-    if (!CURRENT_USER || S.pd || S.intro || document.documentElement.classList.contains("pt-booting")) return;
+    if (
+      !CURRENT_USER ||
+      S.pd ||
+      S.intro ||
+      document.documentElement.classList.contains("pt-booting")
+    )
+      return;
     const active = document.activeElement;
     const isTyping =
       active &&
@@ -751,6 +757,8 @@
           <div class="pt-mi-div"></div>
           <h6>Laporan &amp; Terminal</h6>
           <button data-a="report"><span class="pt-mi-l">${I("doc")}Laporan Shift</span></button>
+          <button data-a="handovercsv"><span class="pt-mi-l">${I("doc")}Ekspor Handover (CSV)</span></button>
+          <button data-a="opshub"><span class="pt-mi-l">${I("radio")}Integrasi, Backup &amp; Sync</span></button>
           <button data-a="share"><span class="pt-mi-l">${I("share")}Bagikan Ringkasan</span></button>
           <button data-a="print"><span class="pt-mi-l">${I("print")}Cetak Laporan</span></button>
           <button data-a="audit"><span class="pt-mi-l">${I("log")}Audit Log Aktivitas</span></button>
@@ -819,6 +827,7 @@
           <button class="pt-sec-tile" data-a="lockscreen"><span class="sx-ic o">${I("lock")}</span><span><b>Kunci Terminal</b><small>Aktifkan layar kunci sesi</small></span></button>
           <button class="pt-sec-tile" data-a="alarms"><span class="sx-ic">${I("alert")}</span><span><b>Pusat Alarm</b><small>Kelola &amp; akui peringatan</small></span></button>
           <button class="pt-sec-tile" data-a="audit"><span class="sx-ic gr">${I("log")}</span><span><b>Audit Log</b><small>Rekam jejak operator</small></span></button>
+          <button class="pt-sec-tile" data-a="opshub"><span class="sx-ic b">${I("radio")}</span><span><b>Integrasi, Notifikasi &amp; Backup</b><small>Telemetri sensor, webhook, CSV &amp; SQLite</small></span></button>
           ${isDir ? `<button class="pt-sec-tile" data-a="usermgmt"><span class="sx-ic p">${I("users")}</span><span><b>Manajemen User &amp; RBAC</b><small>Kelola akun operator &amp; hak akses area</small></span></button>` : ""}
         </div>
       </div>`;
@@ -1713,6 +1722,9 @@
       <label class="nx-f">Kronologi &amp; tindakan awal
         <textarea id="incDesc" required placeholder="Apa yang terjadi, di mana, dan langkah pengamanan yang sudah diambil…"></textarea>
       </label>
+      <label class="nx-f">Lampiran Foto / Dokumen Lapangan <small style="font-weight:400;color:var(--mut)">(opsional, maks 2 MB · JPG/PNG/PDF)</small>
+        <input id="incFile" type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.txt" class="hub-file" />
+      </label>
       <div class="nx-foot">
         <small>Pelapor: <b>${E(CURRENT_USER?.name || "-")}</b></small>
         <button type="submit" class="nx-btn dark">Kirim laporan</button>
@@ -2051,6 +2063,313 @@
             </div>
           </div>
         </div>
+      </div>`,
+    );
+  }
+
+  function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result || ""));
+      r.onerror = () => reject(new Error("Gagal membaca file"));
+      r.readAsDataURL(file);
+    });
+  }
+
+  let hubTab = "telemetry";
+  let hubCache = {
+    apiKey: "",
+    ingestLogs: [],
+    notifyCfg: null,
+    deliveries: [],
+    backups: [],
+    attachments: [],
+  };
+
+  function renderHubTabContent() {
+    const q = LS(QUEUE_KEY, []);
+    const isAdmin =
+      CURRENT_USER && ["mine.director", "it.sec"].includes(CURRENT_USER.user);
+
+    if (hubTab === "telemetry") {
+      const logs = hubCache.ingestLogs || [];
+      return `<div class="hub-grid">
+        <div class="hub-card">
+          <div class="hub-ch"><div><b>Konektor Sensor &amp; SCADA (REST Ingest)</b><small>Endpoint: <code>POST /api/telemetry/ingest</code></small></div><span class="hub-badge g">Aktif</span></div>
+          <div class="hub-keybox">
+            <span class="hub-keylbl">X-API-Key</span>
+            <code>${E(hubCache.apiKey || "Hanya tampil untuk Admin / Direktur")}</code>
+            ${hubCache.apiKey ? `<button type="button" class="roc-act" data-a="copykey">${I("copy")}Salin</button>` : ""}
+            ${isAdmin ? `<button type="button" class="roc-act" data-a="rotkey">Rotasi Key</button>` : ""}
+          </div>
+          <form id="ingestTestForm" class="hub-form">
+            <div class="hub-row2">
+              <label>Tipe Sensor
+                <select id="ingType">
+                  <option value="rfid">AeroScout RFID (Personel)</option>
+                  <option value="ecology">Ekologi &amp; ARD (pH / TSS)</option>
+                  <option value="gas">Gas &amp; Ventilasi (CO / Airflow)</option>
+                </select>
+              </label>
+              <label>Area
+                <select id="ingArea">
+                  <option value="GBC">GBC</option>
+                  <option value="DMLZ">DMLZ</option>
+                  <option value="BGS">Big Gossan</option>
+                </select>
+              </label>
+            </div>
+            <div class="hub-row2">
+              <label>Target ID (Emp ID / Sensor)
+                <input id="ingTarget" value="FI-30124" placeholder="mis. FI-30124 atau ARD-01" />
+              </label>
+              <label>Nilai Utama (Fatigue % / pH / Airflow)
+                <input id="ingVal" value="24" placeholder="24 atau 6.50" />
+              </label>
+            </div>
+            <label>Zona / Lokasi Detail
+              <input id="ingZone" value="GBC · Panel AD" placeholder="Lokasi sensor" />
+            </label>
+            <button type="submit" class="btn roc-submit">${I("send")}Kirim Paket Telemetri Uji</button>
+          </form>
+        </div>
+        <div class="hub-card">
+          <div class="hub-ch"><div><b>Log Ingestion Terbaru</b><small>${logs.length} paket tercatat</small></div></div>
+          <div class="hub-list">${
+            logs.length
+              ? logs
+                  .map(
+                    (l) => `<div class="hub-li">
+                      <div><b>${E(l.summary || l.sensorType)}</b><small>${E(l.source)} · ${new Date(l.ts).toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta" })} WIB</small></div>
+                      <span class="hub-chip">${E(l.area)}</span>
+                    </div>`,
+                  )
+                  .join("")
+              : '<div class="hub-empty">Belum ada paket telemetri eksternal masuk.</div>'
+          }</div>
+        </div>
+      </div>`;
+    }
+
+    if (hubTab === "notify") {
+      const cfg = hubCache.notifyCfg || {
+        enabled: false,
+        webhookUrl: "",
+        telegramBotToken: "",
+        telegramChatId: "",
+        minSeverity: "warn",
+        events: { fatigue: true, tarp: true, broadcast: true, ecology: true },
+      };
+      const dels = hubCache.deliveries || [];
+      return `<div class="hub-grid">
+        <div class="hub-card">
+          <div class="hub-ch"><div><b>Kanal Notifikasi Eksternal</b><small>Webhook (Slack/Teams/n8n) &amp; Telegram Bot</small></div><span class="hub-badge ${cfg.enabled ? "g" : ""}">${cfg.enabled ? "Aktif" : "Nonaktif"}</span></div>
+          <form id="notifyCfgForm" class="hub-form">
+            <label class="hub-chk"><input id="ncEnabled" type="checkbox" ${cfg.enabled ? "checked" : ""} /><span>Aktifkan pengiriman notifikasi eksternal otomatis</span></label>
+            <label>Webhook URL (HTTP POST JSON)
+              <input id="ncWebhook" type="url" value="${E(cfg.webhookUrl || "")}" placeholder="https://hooks.slack.com/services/..." />
+            </label>
+            <div class="hub-row2">
+              <label>Telegram Bot Token
+                <input id="ncTgToken" type="password" value="" placeholder="${cfg.hasTelegramToken ? "Tersimpan (isi untuk ganti)" : "123456:ABC..."}" />
+              </label>
+              <label>Telegram Chat ID
+                <input id="ncTgChat" value="${E(cfg.telegramChatId || "")}" placeholder="-100123456789" />
+              </label>
+            </div>
+            <label>Ambang Prioritas Minimum
+              <select id="ncMinSev">
+                <option value="warn" ${cfg.minSeverity === "warn" ? "selected" : ""}>Peringatan &amp; Darurat</option>
+                <option value="urgent" ${cfg.minSeverity === "urgent" ? "selected" : ""}>Hanya Darurat / Kritis</option>
+              </select>
+            </label>
+            <div class="hub-chks">
+              <label class="hub-chk"><input id="ncEvFat" type="checkbox" ${cfg.events?.fatigue !== false ? "checked" : ""} /><span>Fatigue ≥ 60%</span></label>
+              <label class="hub-chk"><input id="ncEvTarp" type="checkbox" ${cfg.events?.tarp !== false ? "checked" : ""} /><span>Insiden TARP ≥ 3</span></label>
+              <label class="hub-chk"><input id="ncEvBc" type="checkbox" ${cfg.events?.broadcast !== false ? "checked" : ""} /><span>ROC Dispatch</span></label>
+              <label class="hub-chk"><input id="ncEvEco" type="checkbox" ${cfg.events?.ecology !== false ? "checked" : ""} /><span>Deviasi Ekologi</span></label>
+            </div>
+            <div class="hub-row2">
+              <button type="submit" class="btn roc-submit">Simpan Konfigurasi</button>
+              <button type="button" class="btn l" data-a="hubtestnotify">Uji Kirim Sekarang</button>
+            </div>
+          </form>
+        </div>
+        <div class="hub-card">
+          <div class="hub-ch"><div><b>Riwayat Pengiriman</b><small>${dels.length} log terbaru</small></div></div>
+          <div class="hub-list">${
+            dels.length
+              ? dels
+                  .map(
+                    (d) => `<div class="hub-li">
+                      <div><b>${E(d.title)}</b><small>${E(d.channel)} · ${E(d.detail)} · ${new Date(d.ts).toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta" })}</small></div>
+                      <span class="hub-badge ${d.ok ? "g" : "r"}">${d.ok ? "Terkirim" : "Gagal"}</span>
+                    </div>`,
+                  )
+                  .join("")
+              : '<div class="hub-empty">Belum ada riwayat notifikasi terkirim.</div>'
+          }</div>
+        </div>
+      </div>`;
+    }
+
+    if (hubTab === "backup") {
+      const bks = hubCache.backups || [];
+      return `<div class="hub-grid">
+        <div class="hub-card">
+          <div class="hub-ch"><div><b>Ekspor Laporan Shift Handover</b><small>Format CSV kompatibel Microsoft Excel (UTF-8 BOM)</small></div></div>
+          <div class="hub-form">
+            <label>Area Laporan
+              <select id="hoArea">
+                <option value="ALL">Semua Area (GBC, DMLZ, Big Gossan)</option>
+                <option value="GBC">Grasberg Block Cave (GBC)</option>
+                <option value="DMLZ">Deep Mill Level Zone (DMLZ)</option>
+                <option value="BGS">Big Gossan (BGS)</option>
+              </select>
+            </label>
+            <button type="button" class="btn roc-submit" data-a="handovercsv">${I("doc")}Unduh Laporan Handover (CSV)</button>
+          </div>
+          <div class="hub-sep"></div>
+          <div class="hub-ch"><div><b>Snapshot Backup SQLite</b><small>Hot backup via <code>VACUUM INTO</code> ke <code>data/backups/</code></small></div></div>
+          <button type="button" class="btn l" style="width:100%" data-a="hubbackup" ${!isAdmin ? "disabled" : ""}>Buat Snapshot SQLite Sekarang</button>
+        </div>
+        <div class="hub-card">
+          <div class="hub-ch"><div><b>Arsip Backup Database (.db)</b><small>${bks.length} file tersedia</small></div></div>
+          <div class="hub-list">${
+            bks.length
+              ? bks
+                  .map(
+                    (b) => `<div class="hub-li">
+                      <div><b>${E(b.filename)}</b><small>${Math.max(1, Math.round(b.sizeBytes / 1024))} KB · ${new Date(b.createdAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })}</small></div>
+                      <a class="roc-act" href="/api/backups/${encodeURIComponent(b.filename)}" download>Unduh</a>
+                    </div>`,
+                  )
+                  .join("")
+              : '<div class="hub-empty">Belum ada snapshot backup SQLite.</div>'
+          }</div>
+        </div>
+      </div>`;
+    }
+
+    if (hubTab === "attachments") {
+      const atts = hubCache.attachments || [];
+      return `<div class="hub-grid">
+        <div class="hub-card">
+          <div class="hub-ch"><div><b>Unggah Foto / Dokumen Lapangan</b><small>Bukti inspeksi, JSA, atau dokumentasi insiden (maks 2 MB)</small></div></div>
+          <form id="hubAttForm" class="hub-form">
+            <div class="hub-row2">
+              <label>Entitas
+                <select id="attEntType">
+                  <option value="incident">Insiden / TARP</option>
+                  <option value="work_order">Work Order CMMS</option>
+                  <option value="blast">Jadwal Blasting</option>
+                </select>
+              </label>
+              <label>ID Referensi
+                <input id="attEntId" required value="INC-001" placeholder="mis. INC-..., WO-..., BL-..." />
+              </label>
+            </div>
+            <label>Pilih File (JPG, PNG, WebP, PDF, TXT)
+              <input id="attFileInput" type="file" required accept="image/jpeg,image/png,image/webp,application/pdf,.txt" class="hub-file" />
+            </label>
+            <button type="submit" class="btn roc-submit">Unggah Lampiran</button>
+          </form>
+        </div>
+        <div class="hub-card">
+          <div class="hub-ch"><div><b>Daftar Lampiran Tersimpan</b><small>${atts.length} berkas</small></div></div>
+          <div class="hub-list">${
+            atts.length
+              ? atts
+                  .map(
+                    (a) => `<div class="hub-li">
+                      <div><b>${E(a.filename)}</b><small>${E(a.entityType)} · ${E(a.entityId)} · ${Math.max(1, Math.round(a.sizeBytes / 1024))} KB</small></div>
+                      <span class="roc-acts">
+                        <a class="roc-act" href="/api/attachments/${encodeURIComponent(a.id)}/download" target="_blank" rel="noopener">Buka</a>
+                        <button type="button" class="roc-act" data-a="attdel" data-id="${E(a.id)}">Hapus</button>
+                      </span>
+                    </div>`,
+                  )
+                  .join("")
+              : '<div class="hub-empty">Belum ada foto atau dokumen lapangan yang diunggah.</div>'
+          }</div>
+        </div>
+      </div>`;
+    }
+
+    // offline tab
+    const onl = navigator.onLine;
+    return `<div class="hub-card">
+      <div class="hub-ch">
+        <div><b>Antrean Sinkronisasi Offline (Underground Queue)</b><small>Status jaringan: ${onl ? "Terhubung ke server" : "Offline — mutasi otomatis diantrekan"}</small></div>
+        <span class="hub-badge ${onl ? "g" : "r"}">${onl ? "Online" : "Offline"}</span>
+      </div>
+      <div class="hub-list" style="margin-bottom:12px">${
+        q.length
+          ? q
+              .map(
+                (item, idx) => `<div class="hub-li">
+                  <div><b>${E(item.method || "POST")} ${E(item.url)}</b><small>Antrean #${idx + 1} · siap disinkronkan saat online</small></div>
+                  <span class="hub-chip">Pending</span>
+                </div>`,
+              )
+              .join("")
+          : '<div class="hub-empty">Tidak ada aksi tertunda. Seluruh data telah tersinkron dengan server.</div>'
+      }</div>
+      <div class="hub-row2">
+        <button type="button" class="btn roc-submit" data-a="hubsync">Sinkronkan Sekarang (${q.length})</button>
+        <button type="button" class="btn l" data-a="hubclearq" ${q.length ? "" : "disabled"}>Bersihkan Antrean</button>
+      </div>
+    </div>`;
+  }
+
+  function updateHubInPlace() {
+    const body = $("hubBody");
+    if (!body) {
+      openOpsHubModal(hubTab);
+      return;
+    }
+    body.innerHTML = renderHubTabContent();
+    document
+      .querySelectorAll('.hub-tab[data-a="hubtab"]')
+      .forEach((b) => b.classList.toggle("on", b.dataset.v === hubTab));
+  }
+
+  async function refreshHubData() {
+    try {
+      const [ing, ntf, bks, atts] = await Promise.all([
+        window.ptfiApiFetch("/api/telemetry/ingest").catch(() => ({})),
+        window.ptfiApiFetch("/api/notifications/config").catch(() => ({})),
+        window.ptfiApiFetch("/api/backups").catch(() => ({})),
+        window.ptfiApiFetch("/api/attachments").catch(() => ({})),
+      ]);
+      hubCache.apiKey = ing.apiKey || "";
+      hubCache.ingestLogs = ing.logs || [];
+      hubCache.notifyCfg = ntf.config || null;
+      hubCache.deliveries = ntf.deliveries || [];
+      hubCache.backups = bks.backups || [];
+      hubCache.attachments = atts.attachments || [];
+    } catch {}
+  }
+
+  async function openOpsHubModal(tab) {
+    if (tab) hubTab = tab;
+    await refreshHubData();
+    const qCnt = LS(QUEUE_KEY, []).length;
+    const tabs = [
+      ["telemetry", "Telemetri Sensor"],
+      ["notify", "Notifikasi Eksternal"],
+      ["backup", "Handover & Backup"],
+      ["attachments", "Lampiran Lapangan"],
+      ["offline", `Offline Sync${qCnt ? ` (${qCnt})` : ""}`],
+    ];
+    openModal(
+      "opshub",
+      "Pusat Integrasi, Notifikasi & Backup",
+      `<div class="sx roc-wrap hub-wrap">
+        <div class="hub-tabs">
+          ${tabs.map(([k, l]) => `<button type="button" class="hub-tab ${hubTab === k ? "on" : ""}" data-a="hubtab" data-v="${k}">${l}</button>`).join("")}
+        </div>
+        <div id="hubBody">${renderHubTabContent()}</div>
       </div>`,
     );
   }
@@ -2624,6 +2943,92 @@
       openBroadcastModal();
       return;
     }
+    if (a === "opshub") {
+      S.menu = null;
+      openOpsHubModal();
+      return;
+    }
+    if (a === "hubtab") {
+      hubTab = d.v || "telemetry";
+      updateHubInPlace();
+      return;
+    }
+    if (a === "copykey") {
+      if (hubCache.apiKey) {
+        navigator.clipboard?.writeText(hubCache.apiKey).catch(() => {});
+        toast("API Key telemetri disalin");
+      }
+      return;
+    }
+    if (a === "rotkey") {
+      window
+        .ptfiApiFetch("/api/telemetry/key/rotate", { method: "POST" })
+        .then((r) => {
+          hubCache.apiKey = r.apiKey || "";
+          toast("API Key telemetri berhasil dirotasi");
+          updateHubInPlace();
+        })
+        .catch((err) => toast(err.message));
+      return;
+    }
+    if (a === "hubtestnotify") {
+      window
+        .ptfiApiFetch("/api/notifications/test", { method: "POST" })
+        .then((r) => {
+          hubCache.deliveries = r.deliveries || [];
+          toast("Notifikasi uji dikirim");
+          updateHubInPlace();
+        })
+        .catch((err) => toast(err.message));
+      return;
+    }
+    if (a === "handovercsv") {
+      const areaVal = $("hoArea")?.value || S.area || "ALL";
+      const url = `/api/reports/handover.csv?area=${encodeURIComponent(areaVal)}&day=${S.day}&shift=${S.shift}`;
+      window.open(url, "_blank", "noopener");
+      toast(`Mengunduh laporan handover (${areaVal})`);
+      return;
+    }
+    if (a === "hubbackup") {
+      window
+        .ptfiApiFetch("/api/backups", { method: "POST" })
+        .then((r) => {
+          hubCache.backups = r.backups || [];
+          toast(`Snapshot SQLite dibuat: ${r.backup?.filename || ""}`);
+          updateHubInPlace();
+        })
+        .catch((err) => toast(err.message));
+      return;
+    }
+    if (a === "hubsync") {
+      flushOfflineQueue()
+        .then(() => {
+          toast("Sinkronisasi antrean offline selesai");
+          updateHubInPlace();
+        })
+        .catch((err) => toast(err.message));
+      return;
+    }
+    if (a === "hubclearq") {
+      SV(QUEUE_KEY, []);
+      toast("Antrean offline dibersihkan");
+      updateHubInPlace();
+      renderTop();
+      return;
+    }
+    if (a === "attdel") {
+      window
+        .ptfiApiFetch(`/api/attachments/${encodeURIComponent(d.id)}`, {
+          method: "DELETE",
+        })
+        .then(async () => {
+          await refreshHubData();
+          toast("Lampiran dihapus");
+          updateHubInPlace();
+        })
+        .catch((err) => toast(err.message));
+      return;
+    }
     if (a === "chgpass") {
       openChangePassModal();
       return;
@@ -3045,9 +3450,106 @@
           }),
         });
         window.PTFI_DOMAIN.incidents = res.incidents || [];
+        const fileEl = $("incFile");
+        if (fileEl && fileEl.files && fileEl.files[0]) {
+          const file = fileEl.files[0];
+          const b64 = await readFileAsBase64(file);
+          await window.ptfiApiFetch("/api/attachments", {
+            method: "POST",
+            body: JSON.stringify({
+              entityType: "incident",
+              entityId: res.id,
+              filename: file.name,
+              mimeType: file.type || "application/octet-stream",
+              dataBase64: b64,
+            }),
+          });
+        }
         S.modal = null;
         toast("Insiden dicatat: " + res.id);
         renderAll();
+      } catch (err) {
+        toast(err.message);
+      }
+    } else if (f.id === "ingestTestForm") {
+      e.preventDefault();
+      try {
+        const sType = $("ingType").value;
+        const val = Number($("ingVal").value);
+        const payload = {
+          sensorType: sType,
+          area: $("ingArea").value,
+          targetId: $("ingTarget").value,
+          zone: $("ingZone").value,
+          source: "hub-simulator",
+        };
+        if (sType === "rfid")
+          payload.fatigueScore = Number.isFinite(val) ? val : 20;
+        if (sType === "ecology") {
+          payload.ph = Number.isFinite(val) ? val : 7.1;
+          payload.tss = 22;
+        }
+        if (sType === "gas") payload.airflow = Number.isFinite(val) ? val : 48;
+        const r = await window.ptfiApiFetch("/api/telemetry/ingest", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        toast("Paket diterima: " + (r.result?.summary || "OK"));
+        await refreshHubData();
+        updateHubInPlace();
+      } catch (err) {
+        toast(err.message);
+      }
+    } else if (f.id === "notifyCfgForm") {
+      e.preventDefault();
+      try {
+        const payload = {
+          enabled: $("ncEnabled").checked,
+          webhookUrl: $("ncWebhook").value,
+          telegramChatId: $("ncTgChat").value,
+          minSeverity: $("ncMinSev").value,
+          events: {
+            fatigue: $("ncEvFat").checked,
+            tarp: $("ncEvTarp").checked,
+            broadcast: $("ncEvBc").checked,
+            ecology: $("ncEvEco").checked,
+          },
+        };
+        const tok = $("ncTgToken").value.trim();
+        if (tok) payload.telegramBotToken = tok;
+        const r = await window.ptfiApiFetch("/api/notifications/config", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        hubCache.notifyCfg = r.config;
+        toast("Konfigurasi notifikasi disimpan");
+        updateHubInPlace();
+      } catch (err) {
+        toast(err.message);
+      }
+    } else if (f.id === "hubAttForm") {
+      e.preventDefault();
+      try {
+        const fEl = $("attFileInput");
+        const file = fEl?.files?.[0];
+        if (!file) {
+          toast("Pilih file terlebih dahulu");
+          return;
+        }
+        const b64 = await readFileAsBase64(file);
+        await window.ptfiApiFetch("/api/attachments", {
+          method: "POST",
+          body: JSON.stringify({
+            entityType: $("attEntType").value,
+            entityId: $("attEntId").value,
+            filename: file.name,
+            mimeType: file.type || "application/octet-stream",
+            dataBase64: b64,
+          }),
+        });
+        toast("Lampiran diunggah: " + file.name);
+        await refreshHubData();
+        updateHubInPlace();
       } catch (err) {
         toast(err.message);
       }

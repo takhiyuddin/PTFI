@@ -585,4 +585,113 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
     assert.ok(chunk.includes("event: telemetry_tick"));
     ac.abort();
   });
+
+  it("supports telemetry ingestion, attachments, external notifications, handover CSV, SQLite backups, and rate limiting", async () => {
+    const login = await reqJson("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({
+        username: "mine.director",
+        password: "Tz4#vR8mQ!2kLp",
+      }),
+    });
+    assert.equal(login.status, 200);
+    const token = login.data.token;
+    const authHdr = { Authorization: `Bearer ${token}` };
+
+    // 1. Security headers & Telemetry ingestion via X-API-Key
+    const ingCfg = await reqJson("/api/telemetry/ingest", { headers: authHdr });
+    assert.equal(ingCfg.status, 200);
+    assert.ok(ingCfg.data.apiKey && ingCfg.data.apiKey.startsWith("ptfi_ing_"));
+
+    const ingPost = await reqJson("/api/telemetry/ingest", {
+      method: "POST",
+      headers: { "X-API-Key": ingCfg.data.apiKey },
+      body: JSON.stringify({
+        sensorType: "rfid",
+        area: "GBC",
+        targetId: "FI-30124",
+        zone: "GBC · Panel AD",
+        fatigueScore: 22,
+      }),
+    });
+    assert.equal(ingPost.status, 201);
+    assert.ok(ingPost.data.result.summary.includes("FI-30124"));
+
+    // 2. Attachments upload, list, download, delete
+    const attUp = await reqJson("/api/attachments", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        entityType: "incident",
+        entityId: "INC-TEST-01",
+        filename: "inspeksi.txt",
+        mimeType: "text/plain",
+        dataBase64: Buffer.from("Bukti inspeksi drawpoint").toString("base64"),
+      }),
+    });
+    assert.equal(attUp.status, 201);
+    const attId = attUp.data.attachment.id;
+
+    const dlRes = await fetch(
+      `${baseUrl}/api/attachments/${encodeURIComponent(attId)}/download`,
+      { headers: authHdr },
+    );
+    assert.equal(dlRes.status, 200);
+    assert.equal(dlRes.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(await dlRes.text(), "Bukti inspeksi drawpoint");
+
+    const delRes = await reqJson(`/api/attachments/${encodeURIComponent(attId)}`, {
+      method: "DELETE",
+      headers: authHdr,
+    });
+    assert.equal(delRes.status, 200);
+
+    // 3. External notification config & test dispatch
+    const ntfSave = await reqJson("/api/notifications/config", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        enabled: true,
+        minSeverity: "warn",
+        events: { fatigue: true, tarp: true, broadcast: true, ecology: true },
+      }),
+    });
+    assert.equal(ntfSave.status, 200);
+    const ntfTest = await reqJson("/api/notifications/test", {
+      method: "POST",
+      headers: authHdr,
+    });
+    assert.equal(ntfTest.status, 200);
+    assert.ok(ntfTest.data.deliveries.length >= 1);
+
+    // 4. Shift Handover CSV export & SQLite backup
+    const csvRes = await fetch(
+      `${baseUrl}/api/reports/handover.csv?area=GBC&day=1&shift=day`,
+      { headers: authHdr },
+    );
+    assert.equal(csvRes.status, 200);
+    const csvTxt = await csvRes.text();
+    assert.ok(csvTxt.includes("PT FREEPORT INDONESIA - SHIFT HANDOVER REPORT"));
+
+    const bkPost = await reqJson("/api/backups", {
+      method: "POST",
+      headers: authHdr,
+    });
+    assert.equal(bkPost.status, 201);
+    assert.ok(bkPost.data.backup.filename.endsWith(".db"));
+
+    // 5. Login rate limiting (429 after 10 attempts for same IP+username)
+    let got429 = false;
+    for (let i = 0; i < 12; i++) {
+      const r = await reqJson("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username: "ratelimit.test", password: "bad" }),
+      });
+      if (r.status === 429) {
+        got429 = true;
+        break;
+      }
+    }
+    assert.equal(got429, true);
+  });
 });
