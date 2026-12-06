@@ -220,11 +220,8 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
       "Ecology spatial map eco-frame layout missing",
     );
     assert.ok(
-      feat.includes("dm-tarp-hero") &&
-        feat.includes("dm-strip3") &&
-        feat.includes("dm-pipe") &&
-        feat.includes("dmRingSVG"),
-      "Modernized Personnel/Safety/Ecology single-surface UI missing",
+      feat.includes("dmRingSVG") && html.includes("ki-grid"),
+      "Modernized domain ring & Lensa Peta grid UI missing",
     );
     assert.ok(
       feat.includes("pt-roc") && feat.includes("pt-sec-grid"),
