@@ -1,4 +1,4 @@
-const CACHE_NAME = "ptfi-ops-v8";
+const CACHE_NAME = "ptfi-ops-v9";
 const SHELL_ASSETS = [
   "/",
   "/index.html",

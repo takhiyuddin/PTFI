@@ -1037,51 +1037,59 @@
             <select id="pFiltSt" aria-label="Filter Status"><option value="ALL">Semua Status</option><option value="on-site" ${personnelFilter.st === "on-site" ? "selected" : ""}>On-Site</option><option value="fatigue-alert" ${personnelFilter.st === "fatigue-alert" ? "selected" : ""}>Fatigue Alert</option><option value="standby" ${personnelFilter.st === "standby" ? "selected" : ""}>Standby / Rest</option></select>
           </div>
         </div>
-        <div class="dm-sec-h" style="--d:2"><span class="dm-sec-ht">${I("users")}Daftar Roster Lapangan</span><span class="dm-tag">${list.length} personel</span></div>
-        <div class="dm-list">${
+        <div class="dm-sec-h" style="--d:2"><span class="dm-sec-ht">${I("users")}Daftar Roster Lapangan</span><span class="ro-count">${list.length} personel</span></div>
+        <div class="ro-sheet">${
           list
             .map((p, idx) => {
-              const tone =
-                p.status === "fatigue-alert" || p.fatigue_score >= 60
-                  ? "r"
-                  : p.status === "on-site"
-                    ? "g"
-                    : "y";
-              const stLbl =
-                p.status === "fatigue-alert"
-                  ? "Fatigue"
-                  : p.status === "on-site"
-                    ? "On-Site"
-                    : "Standby";
+              const isAlert =
+                p.status === "fatigue-alert" || p.fatigue_score >= 60;
+              const stCls = isAlert
+                ? "is-alert"
+                : p.status === "on-site"
+                  ? "is-on"
+                  : "is-rest";
+              const stLbl = isAlert
+                ? "Fatigue Alert"
+                : p.status === "on-site"
+                  ? "On-Site"
+                  : "Istirahat";
               const fatCol =
                 p.fatigue_score >= 60
                   ? "var(--red2)"
                   : p.fatigue_score >= 35
                     ? "var(--or)"
                     : "var(--green)";
-              return `<div class="dm-row t-${tone}" style="--d:${idx}">
-                <div class="dm-row-top">
-                  <div class="dm-person-id">
-                    <span class="dm-av">${E(senderInitials(p.name))}</span>
-                    <span><b>${E(p.name)}</b><small>${E(p.emp_id)} · ${E(p.role)}</small></span>
-                  </div>
-                  <span class="dm-tag ${tone}"><i class="dot"></i>${stLbl}</span>
-                </div>
-                <div class="dm-kv2">
-                  <span class="dm-kv2-zone">${I("scan")}${E(p.rfid_tag)} · ${E(p.rfid_zone)}</span>
-                  <span class="dm-tag">Blok ${E(p.block_id)}</span>
-                </div>
-                <div class="dm-person-foot">
-                  <div class="dm-fat-col">
-                    <div class="dm-foot-row">
-                      <span>KIMPER ${E(p.kimper_valid)}</span>
-                      <span>Fatigue <b style="color:${fatCol}">${p.fatigue_score}%</b></span>
+              return `<div class="ro-item ${stCls}" style="--d:${Math.min(idx, 12)}">
+                <div class="ro-top">
+                  <div class="ro-id">
+                    <span class="ro-av">${E(senderInitials(p.name))}<i class="ro-av-dot"></i></span>
+                    <div class="ro-who">
+                      <div class="ro-name-row">
+                        <span class="ro-name">${E(p.name)}</span>
+                        <span class="ro-emp">${E(p.emp_id)}</span>
+                      </div>
+                      <div class="ro-role">${E(p.role)}</div>
                     </div>
-                    <div class="dm-bar"><i style="width:${clamp(p.fatigue_score, 0, 100)}%;background:${fatCol}"></i></div>
+                  </div>
+                  <div class="ro-right">
+                    <span class="ro-state ${stCls}"><i></i>${stLbl}</span>
+                  </div>
+                </div>
+                <div class="ro-meta">
+                  <span class="ro-loc">${I("scan")}${E(p.rfid_tag)} · ${E(p.rfid_zone)}</span>
+                  <span class="ro-blk">Blok ${E(p.block_id)}</span>
+                </div>
+                <div class="ro-foot">
+                  <div class="ro-metrics">
+                    <span class="ro-kimper">KIMPER ${E(p.kimper_valid)}</span>
+                    <div class="ro-fat" title="Fatigue ${p.fatigue_score}%">
+                      <span class="ro-fat-bar"><i style="width:${clamp(p.fatigue_score, 0, 100)}%;background:${fatCol}"></i></span>
+                      <span class="ro-fat-val" style="color:${isAlert ? "var(--red2)" : "var(--ink)"}">${p.fatigue_score}%</span>
+                    </div>
                   </div>
                   ${
                     canEdit
-                      ? `<div class="dm-seg">
+                      ? `<div class="ro-seg">
                           <button class="${p.status === "on-site" ? "on" : ""}" data-a="pstat" data-id="${E(p.emp_id)}" data-v="on-site">On-Site</button>
                           <button class="${p.status === "standby" ? "on" : ""}" data-a="pstat" data-id="${E(p.emp_id)}" data-v="standby">Istirahat</button>
                         </div>`
@@ -1091,7 +1099,7 @@
               </div>`;
             })
             .join("") ||
-          '<div class="dm-card" style="text-align:center;color:var(--mut);font-size:12.5px">Tidak ada personel sesuai filter saat ini.</div>'
+          '<div class="ro-empty">Tidak ada personel sesuai filter saat ini.</div>'
         }</div>
       </div>`,
     );
