@@ -1856,6 +1856,82 @@
     return (parts[0] || "RO").slice(0, 2).toUpperCase();
   }
 
+  function buildRocFeedData() {
+    const msgs = window.PTFI_DOMAIN.broadcasts || [];
+    const filtered = msgs.filter(
+      (m) =>
+        (rocFilter.prio === "ALL" || m.priority === rocFilter.prio) &&
+        (rocFilter.area === "ALL" || m.area === rocFilter.area),
+    );
+    const feedHtml = filtered.length
+      ? filtered
+          .map((m, idx) => {
+            const pCls =
+              m.priority === "urgent"
+                ? "is-urgent"
+                : m.priority === "warn"
+                  ? "is-warn"
+                  : "is-info";
+            const prioLabel =
+              m.priority === "urgent"
+                ? "Darurat"
+                : m.priority === "warn"
+                  ? "Peringatan"
+                  : "Informasi";
+            const av = senderInitials(m.sender);
+            const tStr = new Date(m.ts).toLocaleString("id-ID", {
+              timeZone: "Asia/Jakarta",
+              day: "2-digit",
+              month: "short",
+              year: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+              second: "2-digit",
+            });
+            return `<article class="roc-entry ${pCls}" style="--d:${Math.min(idx, 10)}">
+              <div class="roc-entry-top">
+                <div class="roc-sender">
+                  <span class="roc-av">${E(av)}</span>
+                  <div class="roc-sender-meta">
+                    <b>${E(m.sender)}</b>
+                    <small>${E(m.role)}</small>
+                  </div>
+                </div>
+                <div class="roc-tags">
+                  <span class="roc-tag ${pCls}"><i></i>${prioLabel}</span>
+                  <span class="roc-area-chip">${E(m.area === "ALL" ? "Semua Area" : m.area)}</span>
+                </div>
+              </div>
+              <p class="roc-msg">${E(m.message)}</p>
+              <div class="roc-foot">
+                <span class="roc-time">${tStr} WIB · Kanal ROC</span>
+                <span class="roc-acts">
+                  <button type="button" class="roc-act" data-a="roccopy" data-id="${idx}">${I("copy")}Salin</button>
+                  <button type="button" class="roc-act" data-a="rocreply" data-v="${E(m.area)}">Balas Area</button>
+                </span>
+              </div>
+            </article>`;
+          })
+          .join("")
+      : `<div class="roc-empty">${I("radio")}<b>Tidak ada siaran pada filter ini</b><p>Ubah filter prioritas atau area untuk melihat log komunikasi ruang kendali lainnya.</p></div>`;
+    return { filtered, feedHtml };
+  }
+
+  function updateRocFeedInPlace() {
+    const feedEl = $("rocFeed");
+    if (!feedEl) {
+      openBroadcastModal();
+      return;
+    }
+    const { filtered, feedHtml } = buildRocFeedData();
+    feedEl.innerHTML = feedHtml;
+    const cntEl = $("rocShownCount");
+    if (cntEl) cntEl.textContent = `${filtered.length} tampil`;
+    document
+      .querySelectorAll('.roc-chip[data-a="rocfilt"]')
+      .forEach((b) => b.classList.toggle("on", b.dataset.v === rocFilter.prio));
+  }
+
   function openBroadcastModal() {
     window.PTFI_DOMAIN.unreadBroadcasts = 0;
     renderTop();
@@ -1869,65 +1945,10 @@
     const shiftTitle = CUR_SHIFT === "night" ? "Shift Malam" : "Shift Pagi";
     const shiftWin = CUR_SHIFT === "night" ? "18:00 – 06:00" : "06:00 – 18:00";
 
-    const filtered = msgs.filter(
-      (m) =>
-        (rocFilter.prio === "ALL" || m.priority === rocFilter.prio) &&
-        (rocFilter.area === "ALL" || m.area === rocFilter.area),
-    );
+    const { filtered, feedHtml } = buildRocFeedData();
 
     const prioChip = (k, lbl) =>
-      `<button class="pt-chip ${rocFilter.prio === k ? "on" : ""}" data-a="rocfilt" data-v="${k}">${k !== "ALL" ? '<i class="dot"></i>' : ""}${lbl}</button>`;
-
-    const feedHtml = filtered.length
-      ? filtered
-          .map((m, idx) => {
-            const pCls =
-              m.priority === "urgent"
-                ? "urgent"
-                : m.priority === "warn"
-                  ? "warn"
-                  : "info";
-            const tagCls =
-              m.priority === "urgent" ? "r" : m.priority === "warn" ? "y" : "b";
-            const prioLabel =
-              m.priority === "urgent"
-                ? "DARURAT"
-                : m.priority === "warn"
-                  ? "PERINGATAN"
-                  : "INFORMASI";
-            const av = senderInitials(m.sender);
-            const tStr = new Date(m.ts).toLocaleString("id-ID", {
-              timeZone: "Asia/Jakarta",
-              day: "2-digit",
-              month: "short",
-              year: "numeric",
-              hour: "2-digit",
-              minute: "2-digit",
-              second: "2-digit",
-            });
-            return `<article class="pt-roc-item ${pCls}" style="--d:${Math.min(idx, 10)}">
-              <div class="pt-roc-top">
-                <div class="pt-roc-sender">
-                  <span class="pt-roc-av">${E(av)}</span>
-                  <div><b>${E(m.sender)}</b><small>${E(m.role)}</small></div>
-                </div>
-                <div class="pt-roc-badges">
-                  <span class="dm-tag ${tagCls}">${prioLabel}</span>
-                  <span class="dm-tag">${E(m.area === "ALL" ? "SEMUA AREA" : m.area)}</span>
-                </div>
-              </div>
-              <p class="pt-roc-msg">${E(m.message)}</p>
-              <div class="pt-roc-foot">
-                <span>${tStr} WIB · Kanal ROC Dispatch</span>
-                <span style="display:flex;gap:6px">
-                  <button type="button" class="dm-btn" data-a="roccopy" data-id="${idx}">${I("copy")}Salin</button>
-                  <button type="button" class="dm-btn" data-a="rocreply" data-v="${E(m.area)}">Balas Area</button>
-                </span>
-              </div>
-            </article>`;
-          })
-          .join("")
-      : `<div class="sx-an ok"><div class="st">${I("radio")}Kosong</div><b class="t">Tidak ada siaran pada filter ini</b><p>Ubah filter prioritas atau area untuk melihat log komunikasi ruang kendali lainnya.</p></div>`;
+      `<button type="button" class="roc-chip ${rocFilter.prio === k ? "on" : ""}" data-a="rocfilt" data-v="${k}">${k !== "ALL" ? '<i class="dot"></i>' : ""}${lbl}</button>`;
 
     const areas = [
       ["ALL", "Semua Area"],
@@ -1944,83 +1965,88 @@
     openModal(
       "broadcast",
       "Siaran Ruang Kendali (ROC Dispatch)",
-      `<div class="sx pt-roc">
-        <div class="sx-kpis">
-          <div class="sx-card">
-            <div class="sx-kh"><span class="sx-ic b">${I("radio")}</span>Total Siaran</div>
-            <div class="sx-kb"><b>${msgs.length}</b><span class="sx-pill">${online ? "SSE Live" : "Polling"}</span></div>
+      `<div class="sx roc-wrap">
+        <div class="roc-stats">
+          <div class="roc-stat">
+            <span class="roc-stat-lbl">Total Siaran</span>
+            <div class="roc-stat-val"><b>${msgs.length}</b><span class="roc-live ${online ? "on" : ""}"><i></i>${online ? "SSE Live" : "Polling"}</span></div>
           </div>
-          <div class="sx-card">
-            <div class="sx-kh"><span class="sx-ic o">${I("alert")}</span>Prioritas Tinggi</div>
-            <div class="sx-kb"><b>${urgentN + warnN}</b><span class="sx-pill">${urgentN} darurat · ${warnN} warn</span></div>
+          <div class="roc-stat">
+            <span class="roc-stat-lbl">Prioritas Tinggi</span>
+            <div class="roc-stat-val"><b>${urgentN + warnN}</b><span class="roc-stat-sub">${urgentN} darurat · ${warnN} warn</span></div>
           </div>
-          <div class="sx-card">
-            <div class="sx-kh"><span class="sx-ic gr">${I("users")}</span>Personel Terhubung</div>
-            <div class="sx-kb"><b>${onDuty}</b><span class="sx-pill">On-Duty · 3 Tambang</span></div>
+          <div class="roc-stat">
+            <span class="roc-stat-lbl">Personel Terhubung</span>
+            <div class="roc-stat-val"><b>${onDuty}</b><span class="roc-stat-sub">On-Duty · 3 Tambang</span></div>
           </div>
-          <div class="sx-card">
-            <div class="sx-kh"><span class="sx-ic p">${I("shield")}</span>Window Operasi</div>
-            <div class="sx-kb"><b style="font-size:24px">${shiftTitle}</b><span class="sx-pill">${shiftWin}</span></div>
+          <div class="roc-stat">
+            <span class="roc-stat-lbl">Window Operasi</span>
+            <div class="roc-stat-val"><b>${shiftTitle}</b><span class="roc-stat-sub">${shiftWin}</span></div>
           </div>
         </div>
 
-        <div class="sx-grid">
-          <div>
-            <div class="sx-lbl"><span>${I("radio")}Log Siaran &amp; Instruksi ROC</span><small style="text-transform:none;letter-spacing:0">${filtered.length} tampil</small></div>
-            <div class="pt-roc-filters">
-              <div class="pt-roc-chips">
+        <div class="roc-grid">
+          <div class="roc-log-col">
+            <div class="roc-sec-h">
+              <span>${I("radio")}Log Siaran &amp; Instruksi ROC</span>
+              <small id="rocShownCount">${filtered.length} tampil</small>
+            </div>
+            <div class="roc-filters">
+              <div class="roc-chips">
                 ${prioChip("ALL", "Semua")}
                 ${prioChip("urgent", "Darurat")}
                 ${prioChip("warn", "Peringatan")}
                 ${prioChip("info", "Informasi")}
               </div>
-              <select id="rocFiltArea" class="qx-shsel" aria-label="Filter area siaran">
+              <select id="rocFiltArea" class="roc-sel" aria-label="Filter area siaran">
                 ${areas.map(([k, l]) => `<option value="${k}" ${rocFilter.area === k ? "selected" : ""}>${l}</option>`).join("")}
               </select>
             </div>
-            <div class="pt-roc-feed">${feedHtml}</div>
+            <div id="rocFeed" class="roc-feed">${feedHtml}</div>
           </div>
 
-          <div class="sx-card pt-roc-comp">
-            <div class="pt-roc-comp-h">
-              <span class="sx-ic b">${I("send")}</span>
-              <div><b>Komposer Instruksi ROC</b><small>Siaran langsung ke seluruh terminal aktif</small></div>
+          <div class="roc-comp">
+            <div class="roc-comp-h">
+              <div class="roc-comp-ic">${I("send")}</div>
+              <div>
+                <b>Komposer Instruksi ROC</b>
+                <small>Siaran langsung ke seluruh terminal aktif</small>
+              </div>
             </div>
             <form id="bcForm">
               <input type="hidden" id="bcArea" value="${E(rocDraft.area)}" />
               <input type="hidden" id="bcPrio" value="${E(rocDraft.prio)}" />
 
-              <div class="pt-roc-fld">
+              <div class="roc-fld">
                 <label>Area Tujuan</label>
-                <div class="pt-seg-grid">
-                  ${areas.map(([k, l]) => `<button type="button" class="pt-seg-btn ${rocDraft.area === k ? "on" : ""}" data-a="rocarea" data-v="${k}">${l}</button>`).join("")}
+                <div class="roc-seg">
+                  ${areas.map(([k, l]) => `<button type="button" class="roc-seg-btn ${rocDraft.area === k ? "on" : ""}" data-a="rocarea" data-v="${k}">${l}</button>`).join("")}
                 </div>
               </div>
 
-              <div class="pt-roc-fld">
+              <div class="roc-fld">
                 <label>Tingkat Prioritas</label>
-                <div class="pt-prio-cards">
-                  ${prios.map(([k, t, s]) => `<button type="button" class="pt-prio-card ${rocDraft.prio === k ? "on" : ""}" data-a="rocprio" data-v="${k}"><b>${t}</b><small>${s}</small></button>`).join("")}
+                <div class="roc-prios">
+                  ${prios.map(([k, t, s]) => `<button type="button" class="roc-prio ${rocDraft.prio === k ? "on" : ""}" data-a="rocprio" data-v="${k}"><b><i></i>${t}</b><small>${s}</small></button>`).join("")}
                 </div>
               </div>
 
-              <div class="pt-roc-fld">
+              <div class="roc-fld">
                 <label>Template Operasional Cepat</label>
-                <div class="pt-tpls">
-                  ${ROC_TEMPLATES.map((t, i) => `<button type="button" class="pt-tpl" data-a="roctpl" data-id="${i}">+ ${t.label}</button>`).join("")}
+                <div class="roc-tpls">
+                  ${ROC_TEMPLATES.map((t, i) => `<button type="button" class="roc-tpl" data-a="roctpl" data-id="${i}">+ ${t.label}</button>`).join("")}
                 </div>
               </div>
 
-              <div class="pt-roc-fld">
-                <label><span>Pesan Instruksi</span><span id="bcCount" style="font-weight:500;text-transform:none;letter-spacing:0">${rocDraft.msg.length}/320</span></label>
-                <textarea id="bcMsg" class="pt-roc-ta" maxlength="320" required placeholder="Tulis instruksi koordinasi shift, drawpoint, haulage, atau safety clearance…">${E(rocDraft.msg)}</textarea>
+              <div class="roc-fld">
+                <label><span>Pesan Instruksi</span><span id="bcCount" class="roc-cnt">${rocDraft.msg.length}/320</span></label>
+                <textarea id="bcMsg" class="roc-ta" maxlength="320" required placeholder="Tulis instruksi koordinasi shift, drawpoint, haulage, atau safety clearance…">${E(rocDraft.msg)}</textarea>
               </div>
 
-              <button type="submit" class="btn pt-roc-submit">${I("send")}Kirim Siaran Real-Time</button>
+              <button type="submit" class="btn roc-submit">${I("send")}Kirim Siaran Real-Time</button>
             </form>
-            <div class="sx-dash"></div>
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--mut);flex-wrap:wrap">
-              <span>Pengirim: <b style="color:var(--ink)">${E(CURRENT_USER?.name || "Dispatcher")}</b></span>
+            <div class="roc-comp-foot">
+              <span>Pengirim: <b>${E(CURRENT_USER?.name || "Dispatcher")}</b></span>
               <span>Kanal: ROC SSE-Push · Audit Aktif</span>
             </div>
           </div>
@@ -2504,7 +2530,7 @@
     }
     if (a === "rocfilt") {
       rocFilter.prio = d.v || "ALL";
-      openBroadcastModal();
+      updateRocFeedInPlace();
       return;
     }
     if (a === "rocarea") {
@@ -2898,7 +2924,7 @@
   document.addEventListener("change", (e) => {
     if (e.target.id === "rocFiltArea") {
       rocFilter.area = e.target.value;
-      openBroadcastModal();
+      updateRocFeedInPlace();
     }
     if (e.target.id === "pFiltBlk") {
       personnelFilter.blk = e.target.value;

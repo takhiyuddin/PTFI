@@ -9,7 +9,7 @@
     <title>PT Freeport Indonesia — Mine Operations Dashboard</title>
     <meta name="theme-color" content="#1d201e" />
     <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="stylesheet" href="features.css?v=9" />
+    <link rel="stylesheet" href="features.css?v=16" />
     <link
       rel="icon"
       type="image/svg+xml"
@@ -11490,7 +11490,6 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
         patch(
           s,
           `<div class="logo">${LOGO}<div class="logo-txt"><b>PT Freeport Indonesia</b><small>Operations Control</small></div></div>
-      <button class="sch" data-a="search" aria-label="Pencarian cepat" title="Search / ⌘ + K">${I("search")}<span class="lb"><span>Cari…</span><kbd>⌘K</kbd></span></button>
       <div class="sec">MAIN</div>
       <nav class="nv">${pList.map((p) => `<button class="it ${S.page === p[0] ? "on" : ""}" data-a="page" data-v="${p[0]}" aria-label="${p[2]}" title="${p[2]}">${I(p[1])}<span class="lb">${p[2]}</span></button>`).join("")}
       <div class="grp"><button class="it" aria-label="Lensa Peta">${I("layers")}<span class="lb">Lensa Peta</span></button>
@@ -17594,35 +17593,43 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
 .mk-audit td[colspan]{grid-column:1/-1;text-align:center;color:var(--mut);padding:18px 0}
 .mk-audit td small{display:inline-block;font-size:11.5px;padding:1px 8px;border-radius:7px;background:#f1f3f0;margin-top:3px}
 
-/* =============== SEARCH =============== */
-.mk-search .sinput{height:60px;padding:0 20px 0 56px;margin-bottom:6px;font-size:17px;border-radius:22px;
-  border:1px solid var(--line);background:#f6f7f5 no-repeat 20px 50%/22px;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238d928f' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.5-3.5'/%3E%3C/svg%3E");
-  transition:border-color .25s,background-color .25s,box-shadow .25s}
-.mk-search .sinput:focus{background-color:#fff;border-color:var(--gp);box-shadow:0 0 0 4px rgba(95,122,102,.14)}
-.sr-g{margin-top:18px}
-.sr-g h6{display:flex;align-items:center;gap:8px;font-size:11.5px;font-weight:500;letter-spacing:1px;text-transform:uppercase;color:var(--mut);margin:0 4px 8px}
-.sr-g h6 em{font-style:normal;background:#eef0ed;border-radius:8px;padding:1px 8px;letter-spacing:0}
-.sr-l{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
-.sr-i{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:12px 14px;border:1px solid var(--line);
-  border-radius:18px;background:#fff;animation:mkUp .45s var(--ease) backwards;
-  transition:border-color .25s,transform .35s var(--spring),box-shadow .3s}
-.sr-i:hover{border-color:var(--gp);transform:translateY(-2px);box-shadow:0 16px 26px -20px rgba(60,85,68,.7)}
-.sr-i:nth-child(2){animation-delay:.04s}.sr-i:nth-child(3){animation-delay:.08s}.sr-i:nth-child(4){animation-delay:.12s}
-.sr-i:nth-child(5){animation-delay:.16s}.sr-i:nth-child(6){animation-delay:.2s}
-.sr-ic{width:40px;height:40px;border-radius:13px;display:grid;place-items:center;flex:none;background:#eaf3ec;color:var(--gp)}
-.sr-ic .i{width:20px;height:20px;font-size:20px}
+/* =============== SEARCH (Command Palette) =============== */
+.modal.mk.mk-search{width:min(680px,100%);padding:0 22px 18px;border-radius:20px;border:1px solid rgba(29,32,30,.1);background:#fff;box-shadow:0 24px 60px -18px rgba(20,24,21,.28),0 2px 8px rgba(20,24,21,.06)}
+.modal.mk.mk-search h3{margin:0 0 14px;padding:18px 48px 14px;gap:4px;border-bottom:1px solid rgba(29,32,30,.08);background:#fff;text-align:center;align-items:center}
+.modal.mk.mk-search h3::after{display:none}
+.modal.mk.mk-search h3 .ey{display:inline-flex;align-items:center;gap:7px;font-size:10px;font-weight:600;letter-spacing:.14em;color:#5f7a66}
+.modal.mk.mk-search h3 .ey::before{content:"";width:6px;height:6px;border-radius:50%;background:#43a047;flex:none}
+.modal.mk.mk-search h3 .mt{font-size:19px;font-weight:650;letter-spacing:-.025em;color:#191c1a;line-height:1.2}
+.modal.mk.mk-search h3 .cb{right:0;width:34px!important;height:34px!important;border-radius:9px;border:1px solid rgba(29,32,30,.1);box-shadow:none}
+.modal.mk.mk-search h3 .cb:hover{transform:translateY(-50%);background:#f4f6f3}
+.mk-search .sinput{height:46px;padding:0 16px 0 42px;margin-bottom:4px;font-size:14px;border-radius:12px;
+  border:1px solid rgba(29,32,30,.1);background:#f6f7f5 no-repeat 14px 50%/17px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237b827c' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.5-3.5'/%3E%3C/svg%3E");
+  transition:border-color .18s,background-color .18s,box-shadow .18s}
+.mk-search .sinput:focus{background-color:#fff;border-color:var(--gp);box-shadow:0 0 0 3px rgba(95,122,102,.12)}
+.sr-g{margin-top:14px}
+.sr-g h6{display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#6f7670;margin:0 2px 6px}
+.sr-g h6 em{font-style:normal;font-size:10.5px;font-weight:600;color:#5a625b;background:#f1f3f0;border-radius:6px;padding:1px 7px;letter-spacing:0;font-variant-numeric:tabular-nums}
+.sr-l{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px}
+.sr-i{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:9px 11px;border:1px solid rgba(29,32,30,.075);
+  border-radius:11px;background:#fff;animation:mkUp .32s var(--ease) backwards;
+  transition:border-color .15s,background-color .15s}
+.sr-i:hover{border-color:rgba(95,122,102,.35);background:#f7f9f7}
+.sr-i:nth-child(2){animation-delay:.025s}.sr-i:nth-child(3){animation-delay:.05s}.sr-i:nth-child(4){animation-delay:.075s}
+.sr-i:nth-child(5){animation-delay:.1s}.sr-i:nth-child(6){animation-delay:.125s}
+.sr-ic{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;flex:none;background:#f2f4f1;color:#4a5d4f;border:1px solid rgba(29,32,30,.05)}
+.sr-ic .i{width:16px;height:16px;font-size:16px}
 .sr-t{flex:1;min-width:0}
-.sr-t b{display:block;font-weight:500;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sr-t small{display:block;font-size:12px;color:var(--mut);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sr-go{color:var(--mut2);transition:transform .3s var(--spring),color .2s}
-.sr-go .i{width:16px;height:16px;font-size:16px;transform:rotate(-90deg)}
-.sr-i:hover .sr-go{transform:translateX(3px);color:var(--gp)}
-.sr-empty{text-align:center;padding:36px 10px;color:var(--mut)}
-.sr-empty .i{width:36px;height:36px;font-size:36px;display:block;margin:0 auto 10px}
-.sr-empty b{display:block;color:var(--ink);font-weight:500;font-size:17px}
-.sr-ft{display:flex;gap:18px;flex-wrap:wrap;margin-top:22px;padding-top:14px;border-top:1px dashed #dfe2de;font-size:12px;color:var(--mut)}
-.sr-ft kbd{font-family:inherit;font-size:11px;font-weight:500;background:#f1f3f0;border:1px solid var(--line);border-radius:6px;padding:2px 7px;margin-right:6px;color:#555a57}
+.sr-t b{display:block;font-weight:600;font-size:13px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sr-t small{display:block;font-size:11.5px;color:var(--mut);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sr-go{color:#9ca39d;transition:transform .2s var(--ease),color .15s}
+.sr-go .i{width:14px;height:14px;font-size:14px;transform:rotate(-90deg)}
+.sr-i:hover .sr-go{transform:translateX(2px);color:var(--gp)}
+.sr-empty{text-align:center;padding:28px 10px;color:var(--mut);font-size:12.5px}
+.sr-empty .i{width:28px;height:28px;font-size:28px;display:block;margin:0 auto 8px;color:#8c938d}
+.sr-empty b{display:block;color:var(--ink);font-weight:600;font-size:14px}
+.sr-ft{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:16px;padding-top:12px;border-top:1px solid rgba(29,32,30,.07);font-size:11.5px;color:#747b75}
+.sr-ft kbd{font-family:inherit;font-size:10.5px;font-weight:600;background:#f2f4f1;border:1px solid rgba(29,32,30,.1);border-radius:5px;padding:1.5px 6px;margin-right:5px;color:#3d443e}
 
 /* =============== LOG NOTIFIKASI (popup) =============== */
 .pop.nlist{width:min(420px,calc(100vw - 24px))!important;padding:8px;border-radius:28px;
@@ -18224,6 +18231,6 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
         };
       })();
     </script>
-    <script src="features.js?v=9"></script>
+    <script src="features.js?v=16"></script>
   </body>
 </html>

@@ -134,14 +134,14 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
     );
     assert.ok(qfBlock.includes("S.rstat"), "qfData must filter by S.rstat");
 
-    // 5. renderSide renders .sch search button
+    // 5. renderSide omits .sch search button as requested
     const sideBlock = html.slice(
       html.indexOf("function renderSide()"),
       html.indexOf("function renderMobDock()"),
     );
     assert.ok(
-      sideBlock.includes('class="sch"'),
-      "renderSide must render .sch button",
+      !sideBlock.includes('class="sch"'),
+      "renderSide must not render .sch button",
     );
 
     // 6. JS syntax checks on features.js & inline scripts in index.html
@@ -224,7 +224,7 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
       "Modernized domain ring & Lensa Peta grid UI missing",
     );
     assert.ok(
-      feat.includes("pt-roc") && feat.includes("pt-sec-grid"),
+      feat.includes("roc-wrap") && feat.includes("pt-sec-grid"),
       "Redesigned ROC & security grid missing",
     );
   });
