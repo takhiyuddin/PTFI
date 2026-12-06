@@ -9,7 +9,7 @@
     <title>PT Freeport Indonesia — Mine Operations Dashboard</title>
     <meta name="theme-color" content="#1d201e" />
     <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="stylesheet" href="features.css?v=7" />
+    <link rel="stylesheet" href="features.css?v=8" />
     <link
       rel="icon"
       type="image/svg+xml"
@@ -1020,7 +1020,7 @@
       }
       .track {
         position: relative;
-        height: 64px;
+        height: 76px;
         cursor: ew-resize;
         user-select: none;
         touch-action: none;
@@ -1033,13 +1033,13 @@
         position: absolute;
         left: 0;
         right: 0;
-        bottom: 12px;
+        bottom: 10px;
         height: 1px;
         background: #c9cdc9;
       }
       .tick {
         position: absolute;
-        bottom: 8px;
+        bottom: 6px;
         width: 1px;
         height: 9px;
         background: #c9cdc9;
@@ -1049,16 +1049,19 @@
       }
       .hl {
         position: absolute;
-        bottom: 26px;
-        font-size: 13px;
+        bottom: 35px;
+        font-size: 12.5px;
+        line-height: 1;
         color: var(--mut);
         transform: translateX(-50%);
         white-space: nowrap;
+        z-index: 2;
       }
       .tag {
         position: absolute;
-        bottom: 42px;
-        font-size: 12px;
+        bottom: 53px;
+        font-size: 11.5px;
+        line-height: 1;
         background: #e3e6e3;
         color: var(--mut);
         padding: 4px 8px;
@@ -1070,30 +1073,42 @@
       }
       .alwin {
         position: absolute;
-        bottom: 12px;
-        top: 6px;
+        top: auto;
+        bottom: 10px;
+        height: 21px;
+        border-radius: 6px;
         background: repeating-linear-gradient(
           -45deg,
           #e6e8e5 0 3px,
           #f4f5f3 3px 7px
         );
-        display: grid;
-        place-items: center;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         color: var(--mut);
         cursor: pointer;
+        z-index: 1;
         transition: filter 0.2s;
+      }
+      .alwin .i,
+      .alwin svg.i {
+        width: 14px;
+        height: 14px;
+        font-size: 14px;
+        line-height: 1;
       }
       .alwin:hover {
         filter: brightness(0.95);
       }
       .scr {
         position: absolute;
-        bottom: 6px;
-        top: 10px;
+        bottom: 5px;
+        top: 16px;
         width: 2px;
         background: var(--ink);
         transform: translateX(-1px);
         pointer-events: none;
+        z-index: 3;
         transition: left 0.6s var(--ease);
       }
       .scr::before {
@@ -1108,7 +1123,7 @@
       }
       .scr b {
         position: absolute;
-        top: -17px;
+        top: -15px;
         left: 50%;
         transform: translateX(-50%);
         font-size: 11px;
@@ -8867,20 +8882,26 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
           margin: 0 auto 4px !important;
         }
 
-        /* timeline sedikit lebih tinggi supaya tag 15K/30K tidak menabrak Day pill */
+        /* timeline terpisah rapi: alwin di jalur bawah, jam di tengah, tag 15K/30K di atas */
         .track {
-          height: 68px !important;
+          height: 74px !important;
           margin-top: 2px !important;
         }
+        .alwin {
+          height: 19px !important;
+          bottom: 10px !important;
+          top: auto !important;
+        }
         .tag {
-          bottom: 36px !important;
+          bottom: 50px !important;
         }
         .hl {
-          bottom: 22px !important;
+          bottom: 33px !important;
           font-size: 10.5px;
         }
         .scr {
           top: 16px !important;
+          bottom: 5px !important;
         }
 
         /* label jam ganjil disembunyikan (tampil 6, 8, 10 … 18) */
@@ -11465,25 +11486,26 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
         h += `<div class="trail" style="width:${xf() * 100}%"></div>`;
         for (let i = 0; i <= 12; i++) {
           const p = (i / 12) * 100;
-          h += `<div class="tick h" style="left:${p}%"></div>`;
+          h += `<div class="tick h" style="left:${p}%;--x:${i}"></div>`;
           if (i < 12)
             for (let j = 1; j < 4; j++)
-              h += `<div class="tick" style="left:${p + (j * 100) / 48}%"></div>`;
-          h += `<div class="hl" style="left:${p}%;${i === 0 ? "transform:none;left:2px" : i === 12 ? "transform:translateX(-100%)" : ""}">${hh(6 + i)}</div>`;
+              h += `<div class="tick" style="left:${p + (j * 100) / 48}%;--x:${i}"></div>`;
+          h += `<div class="hl ${i % 2 ? "o" : ""}" style="left:${p}%;--x:${i};${i === 0 ? "transform:none;left:2px" : i === 12 ? "transform:translateX(-100%)" : ""}">${hh(6 + i)}</div>`;
         }
         const L = lvl(S.level),
           pc = Math.max(1e-6, L.plan * L.pace * dayK()),
           s0 = L.plan / 5,
           mg = Math.pow(10, Math.floor(Math.log10(s0))),
           step = Math.max(1, Math.round(s0 / (mg / 2)) * (mg / 2));
-        let lastX = -1;
+        let lastX = -1,
+          tagIdx = 0;
         for (let v = step; v <= L.plan * 1.05; v += step) {
           const x = v / pc;
-          if (x > 0.97) break;
-          if (Math.abs(x - xf()) < 0.045 || x - lastX < 0.07) continue;
+          if (x > 0.96) break;
+          if (Math.abs(x - xf()) < 0.055 || x - lastX < 0.09) continue;
           if (S.intro && x > xf()) continue;
           lastX = x;
-          h += `<div class="tag" style="left:${x * 100}%">${K(v)}</div>`;
+          h += `<div class="tag" style="left:${x * 100}%;--x:${tagIdx++}">${K(v)}</div>`;
         }
         if (shiftRec().alert) {
           const w = winPos();
@@ -15071,7 +15093,7 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
         btn.innerHTML = I(inp.type === "password" ? "eye" : "eyeoff");
       }
 
-      /* atomic reload entrance barrier (prevents mid-animation DOM flashes) */
+      /* atomic reload entrance barrier (prevents mid-animation flashes & map snap) */
       function beginRestoreBarrier() {
         document.documentElement.classList.add("pt-booting");
         let done = false;
@@ -15080,6 +15102,7 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
           if (done) return;
           done = true;
           clearTimeout(safetyTimer);
+          window.__fitted = 0;
           document.documentElement.classList.remove("pt-settled");
           document.documentElement.classList.remove("pt-booting");
           reset("side", "mobdock", "left", "frame", "rp");
@@ -15088,10 +15111,10 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
           window.dispatchEvent(new CustomEvent("ptfi:revealed"));
           setTimeout(
             () => document.documentElement.classList.add("pt-settled"),
-            900,
+            950,
           );
         };
-        safetyTimer = setTimeout(() => window.__ptRevealReady?.(), 3000);
+        safetyTimer = setTimeout(() => window.__ptRevealReady?.(), 160);
       }
 
       function enterDashboard(account, isRestore = false) {
@@ -15123,9 +15146,11 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
           S.t = 6;
           document.body.classList.add("intro");
         }
-        reset("side", "mobdock", "left", "frame", "rp");
-        renderAll();
-        fit();
+        if (!isRestore) {
+          reset("side", "mobdock", "left", "frame", "rp");
+          renderAll();
+          fit();
+        }
         window.__ready = 1;
         setTimeout(() => $("side").classList.remove("nt"), 150);
 
@@ -15134,7 +15159,9 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
           setTimeout(() => {
             if (!CURRENT_USER) return;
             lv.style.display = "none";
+            window.__fitted = 0;
             renderAll();
+            fit();
             document.documentElement.classList.remove("pt-booting");
             window.dispatchEvent(new CustomEvent("ptfi:revealed"));
             setTimeout(
@@ -17318,21 +17345,31 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
         css.textContent = `
   /* garis waktu tersapu terbuka dari kiri ke kanan, searah scrubber yang bergerak ke jam sekarang */
   @keyframes tlWipe{
-    from{opacity:0;transform:translate3d(-12px,0,0)}
-    to{opacity:1;transform:none}
+    from{opacity:0;translate:-10px 0}
+    to{opacity:1;translate:0 0}
   }
-  /* garis dasar menggambar diri */
+  /* garis dasar & jejak progres menggambar diri dari kiri */
   @keyframes tlBase{from{transform:scaleX(0)}to{transform:scaleX(1)}}
-  /* label jam & tag naik halus */
-  @keyframes tlLift{from{opacity:0;transform:translate3d(0,6px,0)}to{opacity:1;transform:none}}
+  /* label jam, metrik, & scrubber masuk mulus tanpa menggeser transform translateX(-50%) */
+  @keyframes tlLift{from{opacity:0;translate:0 6px}to{opacity:1;translate:0 0}}
+  @keyframes tlTag{from{opacity:0;translate:0 6px;scale:.92}to{opacity:1;translate:0 0;scale:1}}
+  @keyframes tlScr{from{opacity:0;translate:0 -10px}to{opacity:1;translate:0 0}}
+  @keyframes tlWin{from{opacity:0;scale:.92}to{opacity:1;scale:1}}
 
-  .track.tl-wipe{animation:tlWipe .56s var(--ease) .14s backwards}
-  .track.tl-wipe .tkline{transform-origin:left;animation:tlBase .6s var(--ease) .16s backwards}
-  .track.tl-wipe .hl{animation:tlLift .44s var(--ease) .2s backwards}
-  .track.tl-wipe .alwin{animation:winOpen .48s var(--ease) .28s backwards}
+  .track.tl-wipe{animation:tlWipe .5s var(--ease) .1s backwards}
+  .track.tl-wipe .tkline{transform-origin:left;animation:tlBase .6s var(--ease) .1s backwards}
+  .track.tl-wipe .trail{transform-origin:left;animation:tlBase .66s var(--ease) .15s backwards;transition:none!important}
+  .track.tl-wipe .tick{transform-origin:bottom;animation:tlBase .36s var(--ease) calc(.12s + var(--x,0)*14ms) backwards}
+  .track.tl-wipe .hl{animation:tlLift .42s var(--ease) calc(.16s + var(--x,0)*16ms) backwards}
+  .track.tl-wipe .tag{animation:tlTag .42s var(--ease) calc(.22s + var(--x,0)*36ms) backwards}
+  .track.tl-wipe .alwin{animation:tlWin .46s var(--ease) .28s backwards}
+  .track.tl-wipe .scr{animation:tlScr .48s var(--ease) .22s backwards;transition:none!important}
+  .track.tl-wipe .scr b{animation:tlTag .4s var(--ease) .28s backwards}
 
   @media (prefers-reduced-motion:reduce){
-    .track.tl-wipe,.track.tl-wipe .tkline,.track.tl-wipe .hl,.track.tl-wipe .alwin{animation:none!important}
+    .track.tl-wipe,.track.tl-wipe .tkline,.track.tl-wipe .trail,.track.tl-wipe .tick,
+    .track.tl-wipe .hl,.track.tl-wipe .tag,.track.tl-wipe .alwin,.track.tl-wipe .scr,
+    .track.tl-wipe .scr b{animation:none!important}
   }`;
         document.head.appendChild(css);
 
@@ -17342,7 +17379,7 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
           tr.classList.remove("tl-wipe");
           void tr.offsetWidth; // restart animasi
           tr.classList.add("tl-wipe");
-          setTimeout(() => tr.classList.remove("tl-wipe"), 1100);
+          setTimeout(() => tr.classList.remove("tl-wipe"), 1050);
         };
 
         /* dipanggil tiap dashboard dibuka (login maupun saat reload selesai) */
@@ -18103,6 +18140,6 @@ RESPONSIVE BREAKPOINTS (4 TIER DEVICE MATRIX)
         };
       })();
     </script>
-    <script src="features.js?v=7"></script>
+    <script src="features.js?v=8"></script>
   </body>
 </html>

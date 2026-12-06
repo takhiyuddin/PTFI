@@ -212,7 +212,7 @@
   }
 
   function safeRenderAll() {
-    if (!CURRENT_USER || S.pd || S.intro) return;
+    if (!CURRENT_USER || S.pd || S.intro || document.documentElement.classList.contains("pt-booting")) return;
     const active = document.activeElement;
     const isTyping =
       active &&
@@ -228,6 +228,20 @@
     renderAll();
   }
 
+  function syncLivePillDom() {
+    if (document.documentElement.classList.contains("pt-booting")) return;
+    const pill = $("hr")?.querySelector(".pt-live-pill");
+    if (!pill) {
+      renderTop();
+      return;
+    }
+    const online = window.PTFI_DOMAIN.sseConnected;
+    const queued = LS(QUEUE_KEY, []).length;
+    const pillHtml = `<i></i><span class="pt-live-txt">${online ? "LIVE · SSE" : queued ? `OFFLINE (${queued})` : "POLLING"}</span>`;
+    pill.className = `pt-live-pill ${online ? "" : "off"}`;
+    if (pill.innerHTML !== pillHtml) pill.innerHTML = pillHtml;
+  }
+
   function connectSSE() {
     disconnectSSE();
     if (!CURRENT_USER || typeof EventSource === "undefined") return;
@@ -238,7 +252,7 @@
       sseSource = new EventSource(url, { withCredentials: true });
       sseSource.onopen = () => {
         window.PTFI_DOMAIN.sseConnected = true;
-        renderTop();
+        syncLivePillDom();
       };
       sseSource.addEventListener("telemetry_tick", (ev) => {
         window.PTFI_DOMAIN.sseConnected = true;
@@ -298,7 +312,7 @@
       });
       sseSource.onerror = () => {
         window.PTFI_DOMAIN.sseConnected = false;
-        renderTop();
+        syncLivePillDom();
       };
     } catch {
       window.PTFI_DOMAIN.sseConnected = false;
@@ -791,20 +805,22 @@
     html = html.replace(/<div class="acts3">[\s\S]*?<\/div>/, cleanActs3);
 
     const secSection = `<h5 class="sx-h">Kontrol Keamanan &amp; Administrasi</h5>
-      <div class="pt-sec-bar">
-        <span class="pt-sec-bar-l">${I("shield")}Auto-lock terminal saat idle</span>
-        <select id="idleMinSel">
-          <option value="5" ${curIdle === 5 ? "selected" : ""}>5 menit</option>
-          <option value="15" ${curIdle === 15 ? "selected" : ""}>15 menit</option>
-          <option value="30" ${curIdle === 30 ? "selected" : ""}>30 menit</option>
-        </select>
-      </div>
-      <div class="pt-sec-grid">
-        <button class="pt-sec-tile" data-a="regbio"><span class="sx-ic b">${I("scan")}</span><span><b>Daftar ${E(BIO_LABEL)}</b><small>Autentikasi WebAuthn server</small></span></button>
-        <button class="pt-sec-tile" data-a="lockscreen"><span class="sx-ic o">${I("lock")}</span><span><b>Kunci Terminal</b><small>Aktifkan layar kunci sesi</small></span></button>
-        <button class="pt-sec-tile" data-a="alarms"><span class="sx-ic">${I("alert")}</span><span><b>Pusat Alarm</b><small>Kelola &amp; akui peringatan</small></span></button>
-        <button class="pt-sec-tile" data-a="audit"><span class="sx-ic gr">${I("log")}</span><span><b>Audit Log</b><small>Rekam jejak operator</small></span></button>
-        ${isDir ? `<button class="pt-sec-tile" data-a="usermgmt"><span class="sx-ic p">${I("users")}</span><span><b>Manajemen User &amp; RBAC</b><small>Kelola akun operator &amp; hak akses area</small></span></button>` : ""}
+      <div class="pt-sec-wrap">
+        <div class="pt-sec-bar">
+          <span class="pt-sec-bar-l">${I("shield")}Auto-lock terminal saat idle</span>
+          <select id="idleMinSel">
+            <option value="5" ${curIdle === 5 ? "selected" : ""}>5 menit</option>
+            <option value="15" ${curIdle === 15 ? "selected" : ""}>15 menit</option>
+            <option value="30" ${curIdle === 30 ? "selected" : ""}>30 menit</option>
+          </select>
+        </div>
+        <div class="pt-sec-grid">
+          <button class="pt-sec-tile" data-a="regbio"><span class="sx-ic b">${I("scan")}</span><span><b>Daftar ${E(BIO_LABEL)}</b><small>Autentikasi WebAuthn server</small></span></button>
+          <button class="pt-sec-tile" data-a="lockscreen"><span class="sx-ic o">${I("lock")}</span><span><b>Kunci Terminal</b><small>Aktifkan layar kunci sesi</small></span></button>
+          <button class="pt-sec-tile" data-a="alarms"><span class="sx-ic">${I("alert")}</span><span><b>Pusat Alarm</b><small>Kelola &amp; akui peringatan</small></span></button>
+          <button class="pt-sec-tile" data-a="audit"><span class="sx-ic gr">${I("log")}</span><span><b>Audit Log</b><small>Rekam jejak operator</small></span></button>
+          ${isDir ? `<button class="pt-sec-tile" data-a="usermgmt"><span class="sx-ic p">${I("users")}</span><span><b>Manajemen User &amp; RBAC</b><small>Kelola akun operator &amp; hak akses area</small></span></button>` : ""}
+        </div>
       </div>`;
 
     return html.replace(

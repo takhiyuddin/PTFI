@@ -206,6 +206,16 @@ describe("PTFI Mine Operations Backend & Frontend Audit", () => {
       "Fluid reload entrance & barrier missing",
     );
     assert.ok(
+      html.includes("bottom: 35px;") &&
+        html.includes("bottom: 53px;") &&
+        html.includes("tlTag"),
+      "Timeline lane separation & seamless entrance missing",
+    );
+    assert.ok(
+      fcss.includes("pt-sec-wrap") && feat.includes("syncLivePillDom"),
+      "Security grid wrapper & flicker-free live pill update missing",
+    );
+    assert.ok(
       fcss.includes(".frame.eco-frame") && feat.includes("eco-frame"),
       "Ecology spatial map eco-frame layout missing",
     );
